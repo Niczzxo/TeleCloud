@@ -1260,6 +1260,22 @@ failureMessage = SetupErrorText.short(result.message)
         }
     }
 
+    // Automatic setup: opening Cloud overview starts adoption/setup
+    // by itself when anything is missing. The owner never has to
+    // run setup by hand; the button below is only a retry after a
+    // real Telegram/network failure.
+    LaunchedEffect(telegramConnected) {
+        if (telegramConnected) {
+            val current = storage.layout()
+            if (!(current.isSetUp && current.hasDefaultTopics &&
+                    current.allGroupsVerified &&
+                    current.pendingChannelMigrations.isEmpty() &&
+                    current.chatFolderWarning.isBlank())
+            ) {
+                runSetup()
+            }
+        }
+    }
     val groupRows = StorageCategory.entries.map { category ->
         Triple(category.name, category.roomTitle, layout.roomChatIds[category] ?: 0L)
     } + Triple(
@@ -1279,20 +1295,21 @@ failureMessage = SetupErrorText.short(result.message)
                     Text("TeleCloud groups and topics", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     Text(
                         when {
-                            !telegramConnected -> "Connect Telegram, then set up your storage groups."
+                            !telegramConnected -> "Connect Telegram and your storage groups set up automatically."
                             layout.isSetUp && layout.hasDefaultTopics &&
                                 layout.allGroupsVerified ->
                                 "All 6 groups are created in your Telegram, each with " +
                                     "its one default topic."
                             layout.isSetUp ->
                                 "6 rooms are mapped, but setup still needs to verify " +
-                                    "each one is a forum group, not a channel. Run setup."
+                                    "each one is a forum group, not a channel. Checking automatically."
                             readyGroups > 0 ->
                                 "$readyGroups of 6 rooms mapped. Setup is not finished yet."
                             else ->
-                                "Not set up yet. One tap creates a separate Photos, Videos, " +
+                                "Setting up automatically: a separate Photos, Videos, " +
                                     "Audio, Documents, Others and All Backup group in your Telegram, " +
-                                    "each with one default topic named for its category."
+                                    "each with one default topic named for its category. " +
+                                    "Existing groups are reused."
                         },
                         color = TcMutedNow, fontSize = 13.sp, lineHeight = 18.sp
                     )
@@ -1322,7 +1339,7 @@ failureMessage = SetupErrorText.short(result.message)
                                 chatId == 0L ->
                                     "Group not created yet. Default topic: $defaultTopic"
                                 !layout.isVerifiedGroup(chatId) ->
-                                    "Group not verified yet. Run setup to verify it " +
+                                    "Group not verified yet. Verifying automatically that it " +
                                         "is a forum group, not a channel. " +
                                         "Default topic: $defaultTopic"
                                 defaultReady ->
@@ -1364,7 +1381,7 @@ failureMessage = SetupErrorText.short(result.message)
                         "TeleCloud tab: created with all 6 groups inside it in Telegram."
                     else ->
                         "TeleCloud tab: not created yet. Setup creates it with " +
-                            "all 6 groups inside. Tap the button below to run setup."
+                            "all 6 groups inside automatically."
                 },
                 color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
             )
@@ -1439,16 +1456,16 @@ failureMessage = SetupErrorText.short(result.message)
                         when {
                             running -> "Setting up TeleCloud storage"
                             !telegramConnected -> "Connect Telegram first"
-                            failureMessage.isNotBlank() -> "Retry setup"
+                            failureMessage.isNotBlank() -> "Retry"
                             layout.pendingChannelMigrations.isNotEmpty() ->
-                                "Retry setup"
+                                "Retry"
                             layout.isSetUp && layout.hasDefaultTopics &&
                                 layout.chatFolderWarning.isNotBlank() ->
                                 "Retry TeleCloud tab"
                             layout.isSetUp && layout.hasDefaultTopics ->
                                 "Check TeleCloud storage again"
-                            readyGroups > 0 -> "Finish TeleCloud storage setup"
-                            else -> "Set up TeleCloud storage"
+                            readyGroups > 0 -> "Retry"
+                            else -> "Retry"
                         },
                         color = if (running) TcMutedNow else TcSelectedFgNow,
                         fontWeight = FontWeight.SemiBold, fontSize = 15.sp

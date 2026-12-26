@@ -884,7 +884,7 @@ private fun TeleCloudApp() {
                                     " Tab: ${ensured.value.chatFolderWarning}" else ""
                         is StorageResult.Failure ->
                             "TeleCloud storage setup: ${ensured.message} " +
-                                "Open Cloud overview and tap Set up TeleCloud storage to retry."
+                                "TeleCloud will retry automatically when you open Cloud."
                     }
                 )
             }
@@ -4782,6 +4782,8 @@ private fun SavedMessagesScreen(
     var detailFiles by remember { mutableStateOf<List<TelegramCloudFile>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf("") }
+    // Calm automatic-setup progress (never an error, never manual).
+    var detailSetupMessage by remember { mutableStateOf("") }
     var detailNextFrom by remember { mutableLongStateOf(0L) }
     var detailCanLoadMore by remember { mutableStateOf(false) }
     var detailGeneration by remember { mutableIntStateOf(0) }
@@ -4925,10 +4927,61 @@ private fun SavedMessagesScreen(
                 storage.listChatFiles(
                     target.chatId, target.topicId, fromMessageId, 100, callback
                 )
+            target.kind == CloudDetailKind.GROUP &&
+                target.roomKey != null -> {
+                // Mapping missing after update/reinstall/relogin:
+                // set up and adopt automatically, then load files.
+                // The owner never runs setup by hand, and Retry or
+                // Refresh lands here too, so it can never loop on a
+                // dead "not set up" error.
+                detailSetupMessage =
+                    "Setting up your TeleCloud groups automatically. " +
+                        "Your existing groups and files will be reused."
+                storage.ensureStorage(
+                    onProgress = { progress ->
+                        if (detail?.roomKey == target.roomKey) {
+                            detailSetupMessage = progress.message
+                        }
+                    }
+                ) { ensured ->
+                    refreshStructure()
+                    if (detail?.roomKey != target.roomKey ||
+                        detail?.kind != CloudDetailKind.GROUP
+                    ) {
+                        return@ensureStorage
+                    }
+                    val ready = when (ensured) {
+                        is StorageResult.Success -> ensured.value
+                        is StorageResult.Failure ->
+                            ensured.partial ?: storage.layout()
+                    }
+                    val chatId = if (
+                        target.roomKey == StorageRouting.ALL_BACKUP_KEY
+                    ) {
+                        ready.allBackupChatId
+                    } else {
+                        StorageCategory.entries
+                            .firstOrNull { it.name == target.roomKey }
+                            ?.let { ready.roomChatIds[it] } ?: 0L
+                    }
+                    detailSetupMessage = ""
+                    if (chatId == 0L) {
+                        detailLoading = false
+                        detailError =
+                            (ensured as? StorageResult.Failure)
+                                ?.message?.let { SetupErrorText.short(it) }
+                                ?: "The ${target.title} group could not " +
+                                    "be set up automatically."
+                    } else {
+                        val resolved = target.copy(chatId = chatId)
+                        detail = resolved
+                        loadDetail(resolved, 0L)
+                    }
+                }
+            }
             else -> {
                 detailLoading = false
-                detailError = "This group is not set up yet. Run TeleCloud " +
-                    "storage setup from Cloud overview, then tap Retry."
+                detailError = "This chat is not available in Telegram yet."
             }
         }
     }
@@ -4937,6 +4990,7 @@ private fun SavedMessagesScreen(
         detail = target
         detailFiles = emptyList()
         detailError = ""
+        detailSetupMessage = ""
         detailCanLoadMore = false
         loadDetail(target, 0L)
     }
@@ -4976,19 +5030,38 @@ private fun SavedMessagesScreen(
             detailFiles = emptyList()
             detailError = ""
             detailLoading = true
-            storage.ensureStorage { ensured ->
+            detailSetupMessage =
+                "Setting up your TeleCloud groups automatically. " +
+                    "Your existing groups and files will be reused."
+            storage.ensureStorage(
+                onProgress = { progress ->
+                    if (detail?.roomKey == roomKey) {
+                        detailSetupMessage = progress.message
+                    }
+                }
+            ) { ensured ->
                 refreshStructure()
+                // Backed out (or opened something else) while setup
+                // ran: never reopen this group over the user.
+                if (detail?.roomKey != roomKey ||
+                    detail?.kind != CloudDetailKind.GROUP
+                ) {
+                    return@ensureStorage
+                }
                 val ready = when (ensured) {
                     is StorageResult.Success -> ensured.value
                     is StorageResult.Failure -> ensured.partial ?: storage.layout()
                 }
                 val target = targetFrom(ready)
                 detail = target
-                detailLoading = false
+                detailSetupMessage = ""
                 if (target.chatId == 0L) {
+                    // Real Telegram/network failure only, exact reason.
+                    // Retry re-runs automatic setup (see loadDetail).
+                    detailLoading = false
                     detailError = (ensured as? StorageResult.Failure)
                         ?.message?.let { SetupErrorText.short(it) }
-                        ?: "The $title group is not set up yet."
+                        ?: "The $title group could not be set up automatically."
                 } else {
                     loadDetail(target, 0L)
                 }
@@ -5059,6 +5132,17 @@ private fun SavedMessagesScreen(
         refreshStructure()
         loadSaved(0L)
         countSavedTotal()
+        // Opening Cloud is a setup trigger too: if the mapping is
+        // missing or unverified (update, reinstall, relogin, or the
+        // login-time run raced TDLib), adopt/create automatically
+        // in the background. No manual setup step, ever.
+        val current = storage.layout()
+        if (state.stage == TelegramAuthUiState.Stage.AUTHORIZED &&
+            !(current.isSetUp && current.allGroupsVerified &&
+                current.pendingChannelMigrations.isEmpty())
+        ) {
+            storage.ensureStorage { refreshStructure() }
+        }
     }
     // Saved Messages chat id can arrive after this screen first shows.
     LaunchedEffect(state.displayName) {
@@ -5157,7 +5241,16 @@ private fun SavedMessagesScreen(
             Spacer(Modifier.height(12.dp))
         }
         when {
-            shown.isEmpty() && loading -> CloudSkeletonRows()
+            shown.isEmpty() && loading -> {
+                if (detailSetupMessage.isNotBlank()) {
+                    Text(
+                        detailSetupMessage, color = TcMutedNow,
+                        fontSize = 13.sp, lineHeight = 18.sp,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
+                CloudSkeletonRows()
+            }
             shown.isEmpty() && error.isNotBlank() -> {
                 EmptyState(
                     Icons.Default.CloudOff, "Could not load files",
@@ -5797,7 +5890,7 @@ private fun SavedMessagesScreen(
                         Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
                             when {
-                                chatId == 0L -> "Group · not set up yet"
+                                chatId == 0L -> "Group · setting up automatically"
                                 layout.roomOrigins[roomKey] == "found" ->
                                     "Group · Found existing"
                                 layout.roomOrigins[roomKey] == "created" ->

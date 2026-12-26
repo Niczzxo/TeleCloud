@@ -114,6 +114,33 @@ object ForumGroupCreation {
 }
 
 /** One short, calm setup error: deduped sentences, hard length cap. */
+
+/**
+ * Automatic setup retry policy (v0.4.8): the owner must never run
+ * storage setup by hand. When setup ends with a group still missing
+ * (mapping lost on reinstall/update, TDLib not ready yet at login,
+ * chat index still loading), setup retries itself with backoff.
+ * A failure with all 6 groups present (logo/tab only) is reported
+ * with its exact reason instead of looping the whole setup.
+ */
+object AutoSetupRetry {
+    const val MAX_ATTEMPTS = 4
+    fun shouldRetry(attempt: Int, layoutIsSetUp: Boolean): Boolean =
+        attempt < MAX_ATTEMPTS && !layoutIsSetUp
+    fun delayMs(attempt: Int): Long = when (attempt) {
+        1 -> 1500L; 2 -> 3000L; else -> 6000L
+    }
+    fun selfCheck(): List<String> {
+        val failed = mutableListOf<String>()
+        if (!shouldRetry(1, false)) failed.add("missing group must auto-retry")
+        if (shouldRetry(MAX_ATTEMPTS, false)) failed.add("retry must be capped")
+        if (shouldRetry(1, true)) failed.add("set-up layout must not loop")
+        if (delayMs(1) >= delayMs(2) || delayMs(2) >= delayMs(3))
+            failed.add("backoff must grow")
+        return failed
+    }
+}
+
 object SetupErrorText {
     fun short(message: String): String {
         val sentences = message.split(Regex("(?<=\\.)\\s+"))
@@ -956,6 +983,41 @@ class TelegramStorage(
     fun ensureStorage(
         onProgress: (SetupProgress) -> Unit,
         callback: (StorageResult<StorageLayout>) -> Unit
+    ) = ensureStorageAttempt(1, onProgress, callback)
+
+    private fun ensureStorageAttempt(
+        attempt: Int,
+        onProgress: (SetupProgress) -> Unit,
+        callback: (StorageResult<StorageLayout>) -> Unit
+    ) {
+        ensureStorageOnce(onProgress) { result ->
+            val partial = (result as? StorageResult.Failure)?.partial
+            if (result is StorageResult.Failure &&
+                AutoSetupRetry.shouldRetry(attempt, partial?.isSetUp == true)
+            ) {
+                // Never ask the owner to run setup: retry automatically.
+                // Adoption is idempotent, so a retry reuses the existing
+                // 6 forum groups and creates only what is truly missing.
+                onProgress(
+                    SetupProgress(
+                        "Setting up your TeleCloud groups automatically. " +
+                            "Your existing groups and files will be reused.",
+                        0, 1
+                    )
+                )
+                mainHandler.postDelayed(
+                    { ensureStorageAttempt(attempt + 1, onProgress, callback) },
+                    AutoSetupRetry.delayMs(attempt)
+                )
+            } else {
+                callback(result)
+            }
+        }
+    }
+
+    private fun ensureStorageOnce(
+        onProgress: (SetupProgress) -> Unit,
+        callback: (StorageResult<StorageLayout>) -> Unit
     ) {
         synchronized(setupLock) {
             if (setupRunning) {
@@ -979,7 +1041,7 @@ class TelegramStorage(
                     StorageResult.Failure(
                         "Telegram did not say which account is signed in, " +
                             "so TeleCloud storage was not changed. " +
-                            "Tap Retry setup in a moment.",
+                            "TeleCloud will retry automatically.",
                         layout()
                     ),
                     onProgress, callback
@@ -1112,7 +1174,7 @@ class TelegramStorage(
                     val message = SetupErrorText.short(
                         failures.distinct().joinToString(" ")
                     ) + " " + tabOutcome +
-                        " Tap Retry setup to continue. Groups and topics " +
+                        " TeleCloud will retry automatically. Groups and topics " +
                         "already created will be reused, not duplicated."
                     progress(message, warning = true)
                     finishSetup(
@@ -1176,7 +1238,7 @@ class TelegramStorage(
                                     val message = "Group logo failed for $title: " +
                                         result.message
                                     logoStatus = message +
-                                        " Tap Retry setup to try again."
+                                        " TeleCloud will retry automatically."
                                     failures.add(message)
                                     completedSteps++
                                     persistLayout(snapshot())
@@ -1622,7 +1684,7 @@ class TelegramStorage(
                                 StorageResult.Failure(
                                     "Telegram accepted the logo for " +
                                         "$title but the group still has " +
-                                        "no photo. Tap Retry setup."
+                                        "no photo. TeleCloud will retry automatically."
                                 )
                             )
                         }
@@ -1666,7 +1728,7 @@ class TelegramStorage(
         raw.contains("FLOOD_WAIT", ignoreCase = true) ||
             raw.contains("Too Many Requests", ignoreCase = true) ->
             "Telegram asked to slow down (flood wait): $raw. " +
-                "Wait a little, then tap Retry. Groups and topics already " +
+                "TeleCloud will retry automatically. Groups and topics already " +
                 "created will be reused, not duplicated."
         else -> raw
     }
@@ -1737,7 +1799,7 @@ class TelegramStorage(
                                     "before creating groups: " +
                                     friendlyError(firstError ?: "unknown Telegram error") +
                                     ". Nothing was created, so no duplicate " +
-                                    "group can appear. Tap Retry setup."
+                                    "group can appear. TeleCloud will retry automatically."
                             )
                         )
                     } else {
@@ -2069,7 +2131,7 @@ class TelegramStorage(
                     "Could not fully check your existing Telegram chats, " +
                         "so the \"$title\" group was not created. Creating " +
                         "it blind could duplicate a group that already " +
-                        "exists. Tap Retry setup."
+                        "exists. TeleCloud will retry automatically."
                 )
                 return
             }
@@ -2101,7 +2163,7 @@ class TelegramStorage(
                                                 "before creating any more " +
                                                 "rooms. Nothing was deleted; " +
                                                 "the channel is kept for " +
-                                                "migration. Tap Retry setup.",
+                                                "migration. TeleCloud will retry automatically.",
                                             RoomOutcome(
                                                 0L, sources.values.toList(),
                                                 clearedIds.toList(),
@@ -2113,7 +2175,7 @@ class TelegramStorage(
                                 else -> fail(
                                     "The $title group was created but could " +
                                         "not be verified as a forum group: " +
-                                        verifyError + " Tap Retry setup; the " +
+                                        verifyError + " TeleCloud will retry automatically; the " +
                                         "group will be found by title and reused."
                                 )
                             }
@@ -2292,7 +2354,7 @@ class TelegramStorage(
                                                             "$proofError. Nothing " +
                                                             "was created, so no " +
                                                             "duplicate can appear. " +
-                                                            "Tap Retry setup."
+                                                            "TeleCloud will retry automatically."
                                                     )
                                                 }
                                             }
@@ -3359,14 +3421,14 @@ class TelegramStorage(
                 chat == null -> callback(
                     "Kept the ${source.label} \"${source.title}\": it could not be " +
                         "checked (${friendlyError(error ?: "unknown Telegram error")}). " +
-                        "Its files are untouched. Tap Retry setup.",
+                        "Its files are untouched. TeleCloud will retry automatically.",
                     true, true
                 )
                 destChatId == 0L || destChatId == source.oldChatId -> callback(
                     "Kept the ${source.label} \"${chat.title}\": the proper " +
                         "\"${source.title}\" group is not ready yet, so its " +
                         "files were not moved and nothing was deleted. " +
-                        "Tap Retry setup.",
+                        "TeleCloud will retry automatically.",
                     false, true
                 )
                 else -> proveAppCreatedChannel(source, chat) { appCreated ->
@@ -3495,7 +3557,7 @@ class TelegramStorage(
                         }) +
                         (firstCopyError?.let { " ($it)" } ?: "") +
                         ". They are still in the ${source.label} and nothing was " +
-                        "deleted from it. Tap Retry setup.",
+                        "deleted from it. TeleCloud will retry automatically.",
                     true, true
                 )
                 !appCreated -> callback(
@@ -3784,7 +3846,7 @@ class TelegramStorage(
                 StorageResult.Failure(
                     "The \"$CHAT_FOLDER_NAME\" tab was not created because " +
                         "no TeleCloud groups exist yet. Fix the group setup " +
-                        "error above, then tap Retry setup.",
+                        "error above, then TeleCloud will retry automatically.",
                     layout
                 )
             )
@@ -3807,11 +3869,11 @@ class TelegramStorage(
                 "The \"$CHAT_FOLDER_NAME\" tab was not created because " +
                     "Telegram's chat folder limit is full. Remove another " +
                     "chat folder in Telegram (Settings, Chat Folders), " +
-                    "then tap Retry. Your groups and their default topics " +
+                    "TeleCloud will retry automatically. Your groups and their default topics " +
                     "still work without the tab. (Telegram said: $raw)"
             } else {
                 "The \"$CHAT_FOLDER_NAME\" tab could not be $action. " +
-                    "Telegram said: $raw. Tap Retry to try the tab again. " +
+                    "Telegram said: $raw. TeleCloud will retry the tab automatically. " +
                     "Your groups and their default topics still work " +
                     "without the tab."
             }
@@ -3842,7 +3904,7 @@ class TelegramStorage(
                             "The \"$CHAT_FOLDER_NAME\" tab was created with " +
                                 "${roomIds.size} of 6 groups. The remaining " +
                                 "group(s) are not set up yet; fix the group " +
-                                "error above, then tap Retry setup and the " +
+                                "error above, TeleCloud will retry automatically and the " +
                                 "tab will be updated to all 6 groups.",
                             layout.copy(chatFolderId = folderId)
                         )
@@ -3858,7 +3920,7 @@ class TelegramStorage(
                                     " (an old channel is still in it)"
                                 } else "") +
                                 (error?.let { ": $it" } ?: ".") +
-                                " Tap Retry to try the tab again. The " +
+                                " TeleCloud will retry the tab automatically. The " +
                                 "groups still work from your chat list.",
                             layout.copy(chatFolderId = folderId)
                         )
@@ -4036,7 +4098,7 @@ class TelegramStorage(
                     ensureFolderTopicInternal(folderKey, folderName, resolved, callback)
                 } else {
                     val reason = (ensured as? StorageResult.Failure)?.message
-                        ?: "TeleCloud storage is not set up yet."
+                        ?: "TeleCloud storage could not be set up automatically."
                     post(callback, StorageResult.Failure(reason))
                 }
             }
@@ -4281,7 +4343,7 @@ class TelegramStorage(
                 )
                 if (chatId == 0L) null else Triple(chatId, topicId, category)
             },
-            missingTargetMessage = "TeleCloud storage is not set up yet.",
+            missingTargetMessage = "TeleCloud storage could not be set up automatically.",
             deleteSourcesAfterUpload = deleteSourcesAfterUpload,
             waitForUploadComplete = waitForUploadComplete,
             onProgress = onProgress,
@@ -4362,7 +4424,7 @@ class TelegramStorage(
         uploadQueue(
             items = items,
             targetFor = { if (chatId == 0L) null else Triple(chatId, topicId, null) },
-            missingTargetMessage = "All Backup is not set up yet.",
+            missingTargetMessage = "All Backup could not be set up automatically.",
             deleteSourcesAfterUpload = deleteSourcesAfterUpload,
             waitForUploadComplete = waitForUploadComplete,
             onProgress = onProgress,
@@ -4841,7 +4903,7 @@ class TelegramStorage(
     ) {
         val fromChatId = layout().allBackupChatId
         if (fromChatId == 0L) {
-            post(callback, StorageResult.Failure("All Backup is not set up yet."))
+            post(callback, StorageResult.Failure("All Backup could not be set up automatically."))
             return
         }
         // Group inference, same rule as uploads: existing topic fixed,
@@ -4983,7 +5045,7 @@ class TelegramStorage(
     ) {
         val chatId = layout().roomChatIds[category] ?: 0L
         if (chatId == 0L) {
-            post(callback, StorageResult.Failure("TeleCloud storage is not set up yet."))
+            post(callback, StorageResult.Failure("TeleCloud storage could not be set up automatically."))
             return
         }
         listChatFiles(chatId, null, fromMessageId, limit, callback)
@@ -4997,7 +5059,26 @@ class TelegramStorage(
     ) {
         val chatId = layout().allBackupChatId
         if (chatId == 0L) {
-            post(callback, StorageResult.Failure("All Backup is not set up yet."))
+            // Mapping missing (reinstall/update/relogin): set up and
+            // adopt automatically, then load. Never a manual step.
+            ensureStorage { ensured ->
+                val ready = when (ensured) {
+                    is StorageResult.Success -> ensured.value.allBackupChatId
+                    is StorageResult.Failure ->
+                        ensured.partial?.allBackupChatId ?: 0L
+                }
+                if (ready != 0L) {
+                    listChatFiles(ready, null, 0L, limit, callback)
+                } else {
+                    post(
+                        callback,
+                        StorageResult.Failure(
+                            (ensured as? StorageResult.Failure)?.message
+                                ?: "All Backup could not be set up automatically."
+                        )
+                    )
+                }
+            }
             return
         }
         listChatFiles(chatId, null, fromMessageId, limit, callback)
