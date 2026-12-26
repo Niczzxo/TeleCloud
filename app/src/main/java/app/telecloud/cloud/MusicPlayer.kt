@@ -500,14 +500,14 @@ private fun MusicChip(label: String, selected: Boolean, onClick: () -> Unit) {
         if (selected) TcSelectedFgNow else TcInkNow, tween(200, easing = TcEase), label = "musicChipFg"
     )
     Box(
-        Modifier.clip(CircleShape).background(bg)
+        Modifier.width(104.dp).height(40.dp).clip(CircleShape).background(bg)
             .border(
                 1.dp,
                 if (selected) Color.Transparent else Color.White.copy(alpha = 0.85f),
                 CircleShape
             )
             .pressScaleClick(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -605,9 +605,9 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = if (controller.current != null) 204.dp else 116.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 HandHeading("Music", size = 27)
                 Text("${all.size} songs", color = TcMutedNow, fontSize = 13.5.sp)
@@ -649,10 +649,10 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
         ) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).padding(bottom = 14.dp),
                 singleLine = true, placeholder = { Text("Search songs or artists") },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = TcMutedNow) },
-                shape = RoundedCornerShape(28.dp),
+                shape = CircleShape,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = TcCardNow,
                     unfocusedContainerColor = TcCardNow,
@@ -690,7 +690,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
             all.isEmpty() -> EmptyState(Icons.Default.MusicNote, "No songs found", "No audio files were found on this device.")
             else -> {
                 if (chip == "Songs") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { controller.playQueue(visibleSongs.ifEmpty { filtered }, 0) },
                         modifier = Modifier.weight(1f).height(48.dp), shape = CircleShape,
@@ -716,7 +716,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(15.dp))
                 }
                 if (groupKey != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -732,7 +732,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                         Column(Modifier.musicPanelFadeUp()) {
                             Button(
                                 onClick = { creatingPlaylist = true },
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = TcSelectedNow)
                             ) {
@@ -755,12 +755,30 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Box(
-                                                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
-                                                    .background(Color(0xFFE3EEFF)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Default.QueueMusic, null, tint = Color(0xFF2F6FE0))
+                                            val firstSong = playlists[name].orEmpty()
+                                                .firstNotNullOfOrNull { id ->
+                                                    all.firstOrNull { it.id == id }
+                                                }
+                                            if (firstSong != null) {
+                                                AlbumArt(firstSong.albumId, 48, corner = 14)
+                                            } else {
+                                                Box(
+                                                    Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                listOf(
+                                                                    Color(0xFF5B6B80),
+                                                                    Color(0xFF39465A)
+                                                                )
+                                                            )
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.MusicNote, null,
+                                                        tint = Color.White
+                                                    )
+                                                }
                                             }
                                             Spacer(Modifier.width(13.dp))
                                             Column(Modifier.weight(1f)) {
@@ -804,7 +822,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                                             modifier = Modifier.padding(horizontal = 6.dp)
                                         )
                                         Text(
-                                            "${groupSongs.first().artist} · ${groupSongs.size} songs",
+                                            groupSongs.first().artist,
                                             color = TcMutedNow, fontSize = 13.5.sp, maxLines = 1,
                                             modifier = Modifier.padding(horizontal = 6.dp)
                                         )
@@ -882,9 +900,30 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                                     Spacer(Modifier.width(13.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            song.title, fontWeight = FontWeight.SemiBold,
+androidx.compose.ui.text.buildAnnotatedString {
+                                                append(song.title)
+                                                if (song.id in favourites) {
+                                                    append(" ")
+                                                    pushStyle(
+                                                        androidx.compose.ui.text.SpanStyle(
+                                                            color = Color(0xFFEC5F9E)
+                                                        )
+                                                    )
+                                                    append("\u2665")
+                                                    pop()
+                                                }
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
                                             fontSize = 16.5.sp, maxLines = 1,
-                                            color = if (isCurrent) Color(0xFF0D7A4B) else TcInkNow
+                                            color = if (isCurrent) {
+                                                if (LocalTcDarkTheme.current) {
+                                                    Color(0xFF3DDC84)
+                                                } else {
+                                                    Color(0xFF0C7A45)
+                                                }
+                                            } else {
+                                                TcInkNow
+                                            }
                                         )
                                         Text(
                                             "${song.artist} · ${formatDuration(song.durationMs)}",
@@ -895,15 +934,9 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                                         PlayingEqBars()
                                         Spacer(Modifier.width(6.dp))
                                     }
-                                    if (song.id in favourites) {
-                                        Icon(
-                                            Icons.Default.Favorite, "Favourite",
-                                            tint = Color(0xFFEC5F9E), modifier = Modifier.size(20.dp)
-                                        )
-                                    }
                                     var menu by remember(song.id) { mutableStateOf(false) }
                                     Box {
-                                        IconButton(onClick = { menu = true }) {
+                                        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
                                             Icon(Icons.Default.MoreVert, "Song options", tint = TcMutedNow)
                                         }
                                         if (menu) {
@@ -1141,16 +1174,20 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    song.title, color = Color.White, fontWeight = FontWeight.Normal,
+                    song.title, color = Color.White, fontWeight = FontWeight.Bold,
                     fontSize = 16.sp, maxLines = 1
                 )
-                Text(song.artist, color = Color(0xFF93A5BC), fontSize = 14.5.sp, maxLines = 1)
+                Text(
+                    song.artist,
+                    color = if (LocalTcDarkTheme.current) Color(0xFFB7C6DA) else Color(0xFF93A5BC),
+                    fontSize = 14.5.sp, maxLines = 1
+                )
             }
             MiniGlassButton(
                 if (controller.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 if (controller.isPlaying) "Pause" else "Play"
             ) { controller.toggle() }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(12.dp))
             MiniGlassButton(Icons.Default.SkipNext, "Next") { controller.next() }
         }
         Box(
@@ -1222,9 +1259,9 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
     val darkTheme = LocalTcDarkTheme.current
     val npInk = if (darkTheme) Color.White else Color(0xFF12171B)
     val npMuted = if (darkTheme) Color(0xFFB7C6DA) else Color(0xFF4E5A68)
-    val npGlass = if (darkTheme) Color.Transparent else Color.White.copy(alpha = 0.65f)
+    val npGlass = if (darkTheme) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.65f)
     val npGlassBorder = if (darkTheme) {
-        Color.Transparent
+        Color.White.copy(alpha = 0.20f)
     } else {
         Color(0xFF12171B).copy(alpha = 0.12f)
     }
@@ -1259,7 +1296,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
             Text("Nothing is playing yet.", color = npMuted)
             return@Column
         }
-        Spacer(Modifier.height(34.dp))
+        Spacer(Modifier.height(36.dp))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val artSize = minOf((maxWidth.value * 0.78f).toInt(), 272)
             Box(
@@ -1268,7 +1305,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                 AlbumArt(song.albumId, artSize, corner = 24)
             }
         }
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(34.dp))
         Text(
             song.title, color = npInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1296,7 +1333,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text(
                 "${controller.index + 1} of ${controller.queue.size}",
-                color = if (darkTheme) Color(0xFF71839C) else Color(0xFF5B6672),
+                color = if (darkTheme) Color(0xFFA9BCD4) else Color(0xFF5B6672),
                 fontSize = 14.5.sp
             )
         }
@@ -1334,7 +1371,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                 Brush.horizontalGradient(listOf(Color(0xFFCFD9E4), Color.White))
             } else null,
             inactiveColor = if (darkTheme) {
-                Color.White.copy(alpha = 0.20f)
+                Color.White.copy(alpha = 0.22f)
             } else {
                 Color(0xFF12171B).copy(alpha = 0.18f)
             },
@@ -1375,7 +1412,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                 glass = npGlass, border = npGlassBorder, iconSize = 28
             ) { controller.seekBy(-10_000) }
             Box(
-                Modifier.size(76.dp)
+                Modifier.size(68.dp)
                     .shadow(16.dp, CircleShape, clip = false)
                     .clip(CircleShape)
                     .background(
@@ -1427,7 +1464,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
         ) {
             Box(
                 Modifier.size(46.dp).clip(CircleShape)
-                    .background(if (darkTheme) Color.White.copy(alpha = 0.12f) else Color(0xFF12171B).copy(alpha = 0.08f))
+                    .background(if (darkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF12171B).copy(alpha = 0.08f))
                     .pressScaleClick(onClick = {
                         // UI file: tap cycles 0.75 / 1 / 1.25 / 1.5 / 2.
                         // The full speed sheet stays in More.
@@ -1444,7 +1481,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
             ) {
                 Text(
                     "${formatSpeed(controller.speed)}×", color = npInk,
-                    fontWeight = FontWeight.Bold, fontSize = 14.sp
+                    fontWeight = FontWeight.Normal, fontSize = 16.sp
                 )
             }
             NpGlassButton(

@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -23,11 +24,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +143,7 @@ fun SettingsScreen(
     var appLockSheetOpen by remember { mutableStateOf(false) }
     val autoSyncStore = remember { AutoSyncStore(context) }
     var imageAutoSync by remember { mutableStateOf(autoSyncStore.enabled) }
+    var backupMode by remember { mutableStateOf(autoSyncStore.mode) }
     var pinStep by remember { mutableStateOf<String?>(null) }
     var pinEntry by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf("") }
@@ -197,10 +201,13 @@ fun SettingsScreen(
                 .tcPressableGlass(
                     RoundedCornerShape(23.dp),
                     { responsibilityOpen = true },
-                    fillColors = if (palette.dark) null else listOf(
+                    fillColors = if (palette.dark) listOf(
+                        Color(0xFF604214).copy(alpha = 0.88f),
+                        Color(0xFF3A2810).copy(alpha = 0.92f)
+                    ) else listOf(
                         Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.34f)
                     ),
-                    pressedScale = 0.985f
+                    pressedScale = 0.982f
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
@@ -212,24 +219,27 @@ fun SettingsScreen(
                 ) {
                     Icon(
                         Icons.Default.Shield, null,
-                        tint = Color(0xFFE07F13), modifier = Modifier.size(23.dp)
+                        tint = if (palette.dark) Color(0xFFE07F13)
+                        else Color(0xFFB45F06),
+                        modifier = Modifier.size(23.dp)
                     )
                 }
                 Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         "Your Telegram account, your responsibility",
-                        fontSize = 17.sp, lineHeight = 20.sp,
-                        fontWeight = FontWeight.Bold, color = palette.ink
+                        fontSize = 17.sp, lineHeight = 20.sp, color = palette.ink
                     )
                     Text(
                         "4 things to know · 1 min read",
-                        fontSize = 14.sp, color = palette.muted
+                        fontSize = 14.sp,
+                        color = if (palette.dark) Color(0xFFE8D9BD) else palette.muted
                     )
                 }
                 Icon(
                     Icons.Default.KeyboardArrowDown, null,
-                    tint = Color(0xFF7C8896), modifier = Modifier.size(20.dp)
+                    tint = if (palette.dark) palette.faint else Color(0xFF2C3642),
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -372,7 +382,7 @@ fun SettingsScreen(
         SettingsToggleRow(
             Icons.Default.Image, "Image auto-sync",
             if (telegramConnected) {
-                "New photos upload automatically"
+                "All photos and videos back up to All Backup"
             } else {
                 "Connect Telegram first, then new photos upload automatically"
             },
@@ -383,10 +393,64 @@ fun SettingsScreen(
             if (on) {
                 AutoSyncScheduler.schedule(context)
                 if (telegramConnected) AutoSyncScheduler.syncNow(context, force = false)
-                toast("Image auto-sync on")
+                toast("Backup on. Checking pending photos and videos.")
             } else {
                 AutoSyncScheduler.cancel(context)
-                toast("Image auto-sync off")
+                toast("Backup off. Pending files are kept.")
+            }
+        }
+        // Backup using: exactly the three backup options, same chips
+        // as the Home auto-backup card, in a Settings glass row.
+        Box(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                .tcGlassSurface(RoundedCornerShape(23.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Column {
+                Text(
+                    "Backup using", fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium, color = palette.ink
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BackupMode.entries.forEach { option ->
+                        val selected = backupMode == option
+                        Box(
+                            Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                                .background(
+                                    if (selected) TcSelectedNow else TcSegmentTrackNow
+                                )
+                                .pressScaleClick(pressedScale = 0.97f, onClick = {
+                                    if (backupMode != option) {
+                                        backupMode = option
+                                        autoSyncStore.mode = option
+                                        AutoSyncScheduler.schedule(context)
+                                        if (imageAutoSync && telegramConnected) {
+                                            AutoSyncScheduler.syncNow(
+                                                context, force = false
+                                            )
+                                        }
+                                        toast("Backup option: ${option.label}")
+                                    }
+                                })
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                option.label,
+                                color = if (selected) TcSelectedFgNow else palette.ink,
+                                fontSize = 12.sp, lineHeight = 15.sp,
+                                fontWeight = if (selected) {
+                                    FontWeight.SemiBold
+                                } else FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -410,8 +474,14 @@ fun SettingsScreen(
                     Box(
                         Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (palette.dark) Color.White.copy(alpha = 0.08f)
+                                if (palette.dark) Color.White.copy(alpha = 0.12f)
                                 else Color.White.copy(alpha = 0.55f)
+                            )
+                            .border(
+                                1.dp,
+                                if (palette.dark) Color.White.copy(alpha = 0.16f)
+                                else Color.White.copy(alpha = 0.75f),
+                                RoundedCornerShape(14.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -500,22 +570,26 @@ fun SettingsScreen(
         Spacer(Modifier.height(10.dp))
         if (telegramConnected) {
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                Modifier.fillMaxWidth().heightIn(min = 52.dp)
                     .border(1.5.dp, TcRed.copy(alpha = 0.42f), CircleShape)
                     .tcPressableGlass(
                         CircleShape, onSignOut,
-                        fillColors = listOf(
-                            Color.White.copy(alpha = 0.34f),
-                            Color.White.copy(alpha = 0.34f)
+                        fillColors = if (palette.dark) listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.08f)
+                        ) else listOf(
+                            Color.White.copy(alpha = 0.86f),
+                            Color.White.copy(alpha = 0.66f)
                         ),
-                        borderColor = TcRed, pressedScale = 0.975f
+                        borderColor = TcRed, pressedScale = 0.97f
                     )
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "Sign out of Telegram", color = TcRed, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    "Sign out of Telegram",
+                    color = if (palette.dark) Color(0xFFFFA3A3) else TcRed,
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold
                 )
             }
         } else {
@@ -853,10 +927,11 @@ private fun SettingsInfoPage(
                     "Only your PIN or recovery key can open them.\n\n" +
                     "File links only work while you keep them turned on. Turn one " +
                     "off and downloads stop immediately.",
-                fontSize = 16.5.sp, lineHeight = 26.sp, color = palette.muted
+                fontSize = 16.5.sp, lineHeight = 26.sp,
+                    color = if (palette.dark) Color(0xFFDBE7F5) else Color(0xFF333D49)
             )
             "about" -> {
-                TeleCloudLogo(Modifier.size(72.dp))
+                TeleCloudLogo(Modifier.size(72.dp), cornerRadius = 21.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Version $appVersion", fontSize = 17.sp,
@@ -867,13 +942,15 @@ private fun SettingsInfoPage(
                     "TeleCloud turns your Telegram account into a cloud drive: " +
                         "folders, search, gallery, music and automatic photo backup, " +
                         "free, with no storage cap from us.",
-                    fontSize = 16.5.sp, lineHeight = 26.sp, color = palette.muted
+                    fontSize = 16.5.sp, lineHeight = 26.sp,
+                    color = if (palette.dark) Color(0xFFDBE7F5) else Color(0xFF333D49)
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Version: $appVersion\nPlatforms: Android, iOS, Windows, macOS\n" +
                         "Storage: your own Telegram account",
-                    fontSize = 16.5.sp, lineHeight = 26.sp, color = palette.muted
+                    fontSize = 16.5.sp, lineHeight = 26.sp,
+                    color = if (palette.dark) Color(0xFFDBE7F5) else Color(0xFF333D49)
                 )
                 Spacer(Modifier.height(8.dp))
                 TcBlackPill(
@@ -885,7 +962,8 @@ private fun SettingsInfoPage(
             "support" -> {
                 Text(
                     "Message the developer. Include what you tapped and what happened, screenshots help.",
-                    fontSize = 16.5.sp, lineHeight = 26.sp, color = palette.muted
+                    fontSize = 16.5.sp, lineHeight = 26.sp,
+                    color = if (palette.dark) Color(0xFFDBE7F5) else Color(0xFF333D49)
                 )
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
@@ -1078,7 +1156,7 @@ private fun SettingsLabel(text: String) {
     val palette = tcCurrentPalette()
     Text(
         text.uppercase(),
-        color = if (palette.dark) palette.faint else Color(0xFF75828F),
+        color = if (palette.dark) palette.muted else Color(0xFF75828F),
         fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
         letterSpacing = 1.61.sp,
         modifier = Modifier.padding(start = 4.dp, top = 25.dp, bottom = 11.dp)
@@ -1100,7 +1178,9 @@ private fun SettingsGlassRow(
     trailing: @Composable () -> Unit = {
         Icon(
             Icons.Default.ChevronRight, null,
-            tint = Color(0xFF9AA6B2), modifier = Modifier.size(18.dp)
+            tint = if (tcCurrentPalette().dark) tcCurrentPalette().faint
+            else Color(0xFF2C3642),
+            modifier = Modifier.size(18.dp)
         )
     }
 ) {
@@ -1127,8 +1207,14 @@ private fun SettingsGlassRow(
                 Box(
                     Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (palette.dark) Color.White.copy(alpha = 0.08f)
+                            if (palette.dark) Color.White.copy(alpha = 0.12f)
                             else Color.White.copy(alpha = 0.55f)
+                        )
+                        .border(
+                            1.dp,
+                            if (palette.dark) Color.White.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.75f),
+                            RoundedCornerShape(14.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1172,7 +1258,8 @@ private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     val palette = tcCurrentPalette()
     val knobOffset by animateDpAsState(
         if (checked) 25.dp else 3.dp,
-        tween(200, easing = TcEase), label = "settingsSwitchKnob"
+        tween(300, easing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)),
+        label = "settingsSwitchKnob"
     )
     Box(
         Modifier.size(width = 54.dp, height = 32.dp).clip(CircleShape)
@@ -1182,17 +1269,22 @@ private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
                 } else {
                     Brush.linearGradient(
                         listOf(
-                            Color(0xFFCBD5E0).copy(alpha = 0.85f),
-                            Color(0xFFCBD5E0).copy(alpha = 0.85f)
+                            Color(0xFFA0AFC2).copy(alpha = 0.75f),
+                            Color(0xFFA0AFC2).copy(alpha = 0.75f)
                         )
                     )
                 }
+            )
+            .border(
+                1.dp,
+                if (checked) Color.Transparent else Color.White.copy(alpha = 0.7f),
+                CircleShape
             )
             .pressScaleClick(pressedScale = 0.96f) { onChange(!checked) }
     ) {
         Box(
             Modifier.align(Alignment.CenterStart).offset(x = knobOffset)
-                .size(26.dp).clip(CircleShape)
+                .size(26.dp).shadow(2.dp, CircleShape).clip(CircleShape)
                 .background(if (checked) palette.selectedBadge else Color.White)
         )
     }
@@ -1208,13 +1300,19 @@ private fun ThemePreviewCard(
     Box(modifier) {
         Column(
             Modifier.fillMaxWidth()
-                .then(
+                .border(
+                    if (selected) 2.5.dp else 1.5.dp,
                     if (selected) {
-                        Modifier.border(2.5.dp, palette.ink, RoundedCornerShape(23.dp))
-                    } else Modifier
+                        if (palette.dark) Color.White else palette.ink
+                    } else if (palette.dark) {
+                        Color.White.copy(alpha = 0.18f)
+                    } else {
+                        Color.White.copy(alpha = 0.72f)
+                    },
+                    RoundedCornerShape(23.dp)
                 )
                 .tcPressableGlass(
-                    RoundedCornerShape(23.dp), onClick, pressedScale = 0.985f
+                    RoundedCornerShape(23.dp), onClick, pressedScale = 0.965f
                 )
                 .padding(start = 11.dp, end = 11.dp, top = 11.dp, bottom = 12.dp)
         ) {
@@ -1222,13 +1320,13 @@ private fun ThemePreviewCard(
                 Modifier.fillMaxWidth().height(78.dp)
                     .clip(RoundedCornerShape(15.dp))
                     .background(Brush.verticalGradient(preview))
-                    .padding(12.dp)
+                    .padding(start = 13.dp, end = 13.dp, top = 13.dp, bottom = 11.dp)
             ) {
                 Box(
                     Modifier.fillMaxWidth(0.78f).height(15.dp)
                         .clip(RoundedCornerShape(6.dp)).background(bar)
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Box(
                         Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
@@ -1242,10 +1340,13 @@ private fun ThemePreviewCard(
             }
             Spacer(Modifier.height(9.dp))
             Text(
-                name, fontSize = 17.5.sp, fontWeight = FontWeight.Bold,
-                color = palette.ink
+                name, fontSize = 17.5.sp, color = palette.ink,
+                modifier = Modifier.padding(horizontal = 3.dp)
             )
-            Text(subtitle, color = palette.muted, fontSize = 13.5.sp)
+            Text(
+                subtitle, color = palette.muted, fontSize = 13.5.sp,
+                modifier = Modifier.padding(start = 3.dp, end = 3.dp, top = 1.dp)
+            )
         }
         if (selected) {
             Box(

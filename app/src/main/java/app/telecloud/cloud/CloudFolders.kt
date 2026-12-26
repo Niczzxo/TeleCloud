@@ -42,7 +42,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -454,7 +453,7 @@ fun CloudFoldersScreen(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "TeleCloud", color = Color.White,
-                                fontWeight = FontWeight.Bold, fontSize = 16.5.sp
+                                fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -603,16 +602,16 @@ fun CloudFoldersScreen(
                 ) {
                     BlackCircleButton(Icons.Default.ArrowBack, "Back", {
                         currentParentId = currentFolder.parentId
-                    }, size = 40)
+                    }, size = 38)
                     Spacer(Modifier.weight(1f))
-                    BlackCircleButton(Icons.Default.Search, "Search cloud", onSearch, size = 40)
+                    BlackCircleButton(Icons.Default.Search, "Search cloud", onSearch, size = 38)
                     BlackCircleButton(
                         Icons.Default.PhotoLibrary, "Cloud gallery",
-                        { onOpenLibrary("Photos & videos") }, size = 40
+                        { onOpenLibrary("Photos & videos") }, size = 38
                     )
                     BlackCircleButton(
                         Icons.Default.MusicNote, "Music",
-                        { onOpenLibrary("Music") }, size = 40
+                        { onOpenLibrary("Music") }, size = 38
                     )
                     BlackCircleButton(Icons.Default.Sort, "Sort files", {
                         filesSortAscending = !filesSortAscending
@@ -621,7 +620,7 @@ fun CloudFoldersScreen(
                             if (filesSortAscending) "Files sorted A-Z" else "Files sorted Z-A",
                             Toast.LENGTH_SHORT
                         ).show()
-                    }, size = 40)
+                    }, size = 38)
                     BlackCircleButton(
                         if (folderGridView) Icons.Default.ViewList else Icons.Default.GridView,
                         if (folderGridView) "List view" else "Grid view",
@@ -632,12 +631,12 @@ fun CloudFoldersScreen(
                                 if (folderGridView) "Grid view" else "List view",
                                 Toast.LENGTH_SHORT
                             ).show()
-                        }, size = 40
+                        }, size = 38
                     )
                     Box {
                         BlackCircleButton(
                             Icons.Default.MoreVert, "Cloud folder options",
-                            { folderMoreOpen = true }, size = 40
+                            { folderMoreOpen = true }, size = 38
                         )
                         DropdownMenu(
                             expanded = folderMoreOpen,
@@ -688,7 +687,7 @@ fun CloudFoldersScreen(
                 ) {
                     if (telegramConnected) {
                         Box(Modifier.size(10.dp).clip(CircleShape).background(TcGreen))
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
                     Text(
                         if (telegramConnected) "TeleCloud account"
@@ -702,7 +701,7 @@ fun CloudFoldersScreen(
                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
                     Box(
-                        Modifier.weight(1f).height(50.dp).clip(CircleShape)
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape)
                             .background(TcSelectedNow)
                             .pressScaleClick(onClick = { onUpload(currentFolder) })
                             .padding(start = 20.dp, end = 8.dp),
@@ -726,15 +725,15 @@ fun CloudFoldersScreen(
                         }
                     }
                     Box(
-                        Modifier.weight(1f).height(50.dp).clip(CircleShape)
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape)
                             .background(TcCardNow)
-                            .border(1.5.dp, Color(0xFFD5DDE6), CircleShape)
+                            .border(1.5.dp, if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f) else Color(0xFFD5DDE6), CircleShape)
                             .pressScaleClick(onClick = { showCreate = true }),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                Icons.Default.CreateNewFolder, null, tint = TcInkNow,
+                                Icons.Default.Folder, null, tint = TcInkNow,
                                 modifier = Modifier.size(19.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -746,14 +745,13 @@ fun CloudFoldersScreen(
                     }
                 }
                 // Breadcrumb chips: Telegram Cloud, then current folder.
-                Row(
-                    Modifier.padding(bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PillChip("Telegram Cloud", false) { currentParentId = null }
-                    PillChip(currentFolder.name, true) { }
-                }
+                TcEqualPillGroup(
+                    labels = listOf("Telegram Cloud", currentFolder.name),
+                    selectedIndex = 1,
+                    onSelect = { if (it == 0) currentParentId = null },
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    height = 40.dp, gap = 8.dp, fontSizeSp = 14.5f
+                )
             }
         }
 
@@ -761,29 +759,17 @@ fun CloudFoldersScreen(
             // Files inside this folder, from its Telegram topic.
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 11.dp),
+                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Files", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp,
-                        modifier = Modifier.weight(1f)
+                        "Files", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp
                     )
-                    Text("${folderFiles.size}", color = TcMutedNow, fontSize = 16.sp)
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(
-                        onClick = {
-                            if (telegramConnected) {
-                                loadFolderFiles(currentFolder.id, 0L)
-                            }
-                        },
-                        enabled = !folderFilesLoading,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Refresh, "Refresh folder files",
-                            tint = TcMutedNow, modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${folderFiles.size}", color = TcFaintNow, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 val sortedFiles = if (filesSortAscending) {
                     folderFiles.sortedBy { it.name.lowercase() }
@@ -839,7 +825,7 @@ fun CloudFoldersScreen(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             modifier = Modifier.fillMaxWidth()
-                                .height((rows * 156 - 12).dp),
+                                .height((rows * 190 - 12).dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             userScrollEnabled = false
@@ -855,27 +841,31 @@ fun CloudFoldersScreen(
                         }
                     }
                     else -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             sortedFiles.forEach { file ->
                                 WhiteCard(
                                     Modifier.fillMaxWidth(),
-                                    onClick = { onOpenCloudFile(file) }
+                                    onClick = { onOpenCloudFile(file) },
+                                    radius = 24.dp
                                 ) {
                                     Row(
-                                        Modifier.fillMaxWidth().padding(12.dp),
+                                        Modifier.fillMaxWidth().padding(
+                                            start = 12.dp, end = 14.dp,
+                                            top = 12.dp, bottom = 12.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         CloudFileThumb(
                                             file,
                                             Modifier.size(48.dp)
-                                                .clip(RoundedCornerShape(14.dp)),
+                                                .clip(RoundedCornerShape(16.dp)),
                                             iconSize = 22.dp
                                         )
-                                        Spacer(Modifier.width(12.dp))
+                                        Spacer(Modifier.width(13.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 file.name, maxLines = 1,
-                                                fontWeight = FontWeight.Medium, fontSize = 16.5.sp
+                                                fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
                                             )
                                             Text(
                                                 tcFormatSize(file.size),
@@ -911,7 +901,7 @@ fun CloudFoldersScreen(
                     Box(
                         Modifier.fillMaxWidth().height(48.dp).clip(CircleShape)
                             .background(TcCardNow)
-                            .border(1.5.dp, Color(0xFFD5DDE6), CircleShape)
+                            .border(1.5.dp, if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f) else Color(0xFFD5DDE6), CircleShape)
                             .pressScaleClick(
                                 enabled = !folderFilesLoading,
                                 onClick = {
@@ -930,14 +920,17 @@ fun CloudFoldersScreen(
             if (visible.isNotEmpty()) {
                 item {
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 11.dp),
+                        Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Subfolders", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp,
-                            modifier = Modifier.weight(1f)
+                            "Subfolders", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp
                         )
-                        Text("${visible.size}", color = TcMutedNow, fontSize = 16.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "${visible.size}", color = TcFaintNow, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                     val sortedVisible = if (filesSortAscending) {
                         visible.sortedBy { it.name.lowercase() }
@@ -945,7 +938,7 @@ fun CloudFoldersScreen(
                     val rows = (sortedVisible.size + 1) / 2
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        modifier = Modifier.fillMaxWidth().height((rows * 145 - 13).dp),
+                        modifier = Modifier.fillMaxWidth().height((rows * 162 - 13).dp),
                         horizontalArrangement = Arrangement.spacedBy(13.dp),
                         verticalArrangement = Arrangement.spacedBy(13.dp),
                         userScrollEnabled = false
@@ -984,11 +977,13 @@ fun CloudFoldersScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "${visible.size}", color = TcMutedNow, fontSize = 16.sp,
+                        "${visible.size}", color = TcFaintNow, fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "Overview", color = TcMutedNow, fontSize = 16.sp,
+                        "Overview", color = TcMutedNow, fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.pressScaleClick(onClick = onOpenOverview)
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
@@ -1033,7 +1028,7 @@ fun CloudFoldersScreen(
             item {
                 Spacer(Modifier.height(16.dp))
                 // Private Vault card
-                WhiteCard(Modifier.fillMaxWidth(), onClick = { openVault() }) {
+                WhiteCard(Modifier.fillMaxWidth(), onClick = { openVault() }, radius = 27.dp) {
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -1045,18 +1040,18 @@ fun CloudFoldersScreen(
                         ) { Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(23.dp)) }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Private Vault", fontWeight = FontWeight.Bold, fontSize = 16.5.sp)
+                            Text("Private Vault", fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(TcGreen))
+                                Box(Modifier.size(9.dp).clip(CircleShape).background(TcGreen))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     "AES-256 encrypted · PIN protected",
-                                    color = TcMutedNow, fontSize = 13.sp
+                                    color = TcMutedNow, fontSize = 12.sp
                                 )
                             }
                         }
                         Box(
-                            Modifier.size(40.dp).clip(CircleShape).background(TcSegmentTrack),
+                            Modifier.size(40.dp).clip(CircleShape).background(TcSegmentTrackNow),
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Default.ArrowForward, null, tint = TcInkNow, modifier = Modifier.size(19.dp)) }
                     }
@@ -1081,7 +1076,7 @@ fun CloudFoldersScreen(
                                 }
                             }
                             if (index != libraryRows.lastIndex) {
-                                HorizontalDivider(color = TcDivider, modifier = Modifier.padding(start = 82.dp))
+                                HorizontalDivider(color = TcDividerNow, modifier = Modifier.padding(start = 82.dp))
                             }
                         }
                     }
@@ -1388,18 +1383,21 @@ private fun PhoneStorageCard() {
                     "Phone storage", fontWeight = FontWeight.SemiBold,
                     fontSize = 16.sp, modifier = Modifier.weight(1f)
                 )
-                Text("${storage.percent}%", fontWeight = FontWeight.Bold)
+                Text(
+                    "${storage.percent}%", fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp
+                )
             }
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { storage.percent / 100f },
                 modifier = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape),
-                color = TcInkNow, trackColor = TcSegmentTrack
+                color = TcInkNow, trackColor = TcSegmentTrackNow
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 "${tcFormatSize(storage.used)} of ${tcFormatSize(storage.total)} used",
-                color = TcMutedNow, fontSize = 13.sp
+                color = TcMutedNow, fontSize = 13.5.sp
             )
         }
     }
@@ -1421,8 +1419,8 @@ private fun FolderCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Column(
-        modifier.height(132.dp).shadow(5.dp, RoundedCornerShape(24.dp), clip = false)
-            .clip(RoundedCornerShape(24.dp)).background(TcCardNow)
+        modifier.heightIn(min = 132.dp)
+            .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
             // Tap opens the folder; long press opens its menu, where
             // Change colour picks this folder's own colour.
             .combinedClickable(
@@ -1432,7 +1430,7 @@ private fun FolderCard(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                Icons.Default.Folder, null, tint = Color(folder.colorArgb),
+                Icons.Default.Folder, null, tint = folderDisplayColor(folder.colorArgb),
                 modifier = Modifier.size(44.dp)
             )
             Spacer(Modifier.weight(1f))
@@ -1456,7 +1454,10 @@ private fun FolderCard(
             }
         }
         Spacer(Modifier.height(18.dp))
-        Text(folder.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1)
+        Text(
+            folder.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+            maxLines = 2, lineHeight = 20.sp
+        )
         Text(
             subtitle
                 ?: if (childCount == 1) "1 subfolder" else "$childCount subfolders",
@@ -1533,39 +1534,46 @@ private fun CloudFileTile(
     onOpen: () -> Unit
 ) {
     Column(
-        Modifier.height(144.dp).clip(RoundedCornerShape(20.dp))
-            .background(TcCardNow)
-            .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+        Modifier.height(178.dp)
+            .tcGlassSurface(RoundedCornerShape(22.dp), strong = true)
             .pressScaleClick(onClick = onOpen)
-            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp)
     ) {
         Box(
-            Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(14.dp))
+            Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(16.dp))
+                .border(
+                    1.dp, Color.White.copy(alpha = 0.45f),
+                    RoundedCornerShape(16.dp)
+                )
         ) {
-            CloudFileThumb(file, Modifier.fillMaxSize())
+            CloudFileThumb(file, Modifier.fillMaxSize(), iconSize = 36.dp)
             Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp)
+                Modifier.align(Alignment.TopEnd).padding(7.dp).size(30.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0A0E14).copy(alpha = 0.45f))
+                    .background(Color.White.copy(alpha = 0.85f))
+                    .border(
+                        1.dp, Color.White.copy(alpha = 0.9f), CircleShape
+                    )
                     .clickable { onToggleStar() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     if (starred) Icons.Default.Star else Icons.Default.StarBorder,
                     "Star file",
-                    tint = if (starred) Color(0xFFFFC53D) else Color.White,
+                    tint = if (starred) Color(0xFFE79A00) else Color(0xFF5B6672),
                     modifier = Modifier.size(16.dp)
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
-            file.name, maxLines = 1, fontWeight = FontWeight.SemiBold,
-            fontSize = 14.5.sp, modifier = Modifier.padding(horizontal = 3.dp)
+            file.name, maxLines = 2, fontWeight = FontWeight.SemiBold,
+            fontSize = 14.5.sp, lineHeight = 17.5.sp,
+            modifier = Modifier.padding(horizontal = 2.dp).heightIn(min = 35.dp)
         )
         Text(
-            tcFormatSize(file.size), color = TcMutedNow, fontSize = 13.sp,
-            modifier = Modifier.padding(horizontal = 3.dp)
+            tcFormatSize(file.size), color = TcMutedNow, fontSize = 12.5.sp,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 3.dp)
         )
     }
 }
@@ -1937,6 +1945,17 @@ private fun vaultCacheFileName(displayName: String): String {
 @Composable
 private fun VaultIntro(onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
+    var leaving by remember { mutableStateOf(false) }
+    val introScope = rememberCoroutineScope()
+    fun finish() {
+        if (leaving) return
+        leaving = true
+        introScope.launch {
+            // HTML leaving: inner rises 18px, scales .98, fades .45s.
+            delay(480)
+            onDone()
+        }
+    }
     LaunchedEffect(Unit) {
         // UI file timing: pills at 1.08/1.22/1.36s, title 1.52s, sub 1.64s,
         // hint 2.05s, auto-continue at 2.9s.
@@ -1946,21 +1965,43 @@ private fun VaultIntro(onDone: () -> Unit) {
         delay(160); step = 4
         delay(120); step = 5
         delay(410); step = 6
-        delay(850); onDone()
+        delay(850); finish()
     }
-    val introBackground =
-        if (LocalTcDarkTheme.current) Color(0xFF0E1622) else Color(0xFFEDF1F5)
+    val introDark = LocalTcDarkTheme.current
+    val introBackground = Brush.verticalGradient(
+        if (introDark) {
+            listOf(Color(0xFF131C2A), Color(0xFF0A111E))
+        } else {
+            listOf(Color(0xFFEEF2F6), Color(0xFFDDE6EE), Color(0xFFB9C7D6))
+        }
+    )
     // HTML fadeup rise is translateY(14px).
     val risePx = with(androidx.compose.ui.platform.LocalDensity.current) {
         14.dp.roundToPx()
     }
+    val leaveAlpha by animateFloatAsState(
+        if (leaving) 0f else 1f, tween(450, easing = TcEase),
+        label = "vaultIntroLeaveAlpha"
+    )
+    val leaveRisePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        18.dp.toPx()
+    }
     Column(
         Modifier.fillMaxSize().background(introBackground)
-            .clickable { onDone() }
-            .padding(horizontal = 30.dp, vertical = 48.dp),
+            .clickable { finish() }
+            .padding(start = 28.dp, end = 28.dp, top = 60.dp, bottom = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+      Column(
+        Modifier.widthIn(max = 300.dp).graphicsLayer {
+            alpha = leaveAlpha
+            translationY = -(1f - leaveAlpha) * leaveRisePx
+            val sc = 0.98f + leaveAlpha * 0.02f
+            scaleX = sc; scaleY = sc
+        },
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
         Box(Modifier.size(136.dp), contentAlignment = Alignment.Center) {
             // HTML vi-pulse: two rings, 1.5s ease-out, delays
             // 1.02s (ink .34) and 1.38s (green .4), scale .94 -> 1.3,
@@ -1995,8 +2036,14 @@ private fun VaultIntro(onDone: () -> Unit) {
                 }.border(2.dp, TcGreen.copy(alpha = 0.4f), CircleShape)
             )
             Box(
-                Modifier.size(122.dp).clip(CircleShape).background(TcCardNow)
-                    .border(2.dp, Color(0xFFB9C4D0), CircleShape),
+                Modifier.size(122.dp)
+                    .tcGlassSurface(CircleShape, strong = true)
+                    .border(
+                        2.dp,
+                        if (introDark) Color.White.copy(alpha = 0.28f)
+                        else Color(0xFFB9C4D0),
+                        CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Shield, null, tint = TcInkNow, modifier = Modifier.size(94.dp))
@@ -2014,19 +2061,34 @@ private fun VaultIntro(onDone: () -> Unit) {
                 Box(
                     Modifier.size(36.dp).clip(CircleShape).background(TcGreen),
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                ) { Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(17.dp)) }
             }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(26.dp))
+        Column(Modifier.width(IntrinsicSize.Max)) {
         listOf("AES-256 encrypted", "PIN protected", "Only you can open it")
             .forEachIndexed { index, label ->
-                AnimatedVisibility(
-                    visible = step > index,
-                    enter = fadeIn(tween(420, easing = TcSpringEasing)) +
-                        slideInVertically(tween(420, easing = TcSpringEasing)) { risePx }
-                ) {
-                    Row(
-                        Modifier.height(40.dp).clip(CircleShape).background(TcCardNow)
+                // Layout stays reserved like the HTML fadeup, so the
+                // centred column does not jump as each pill appears.
+                val pillAlpha by animateFloatAsState(
+                    if (step > index) 1f else 0f,
+                    tween(420, easing = TcSpringEasing),
+                    label = "vaultIntroPill"
+                )
+                Row(
+                        Modifier.fillMaxWidth().height(40.dp)
+                            .graphicsLayer {
+                                alpha = pillAlpha
+                                translationY = (1f - pillAlpha) * risePx
+                            }
+                            .tcGlassSurface(CircleShape, strong = true)
+                            .border(
+                                1.dp,
+                                if (introDark) {
+                                    Color.White.copy(alpha = 0.24f)
+                                } else Color(0xFF12171B).copy(alpha = 0.16f),
+                                CircleShape
+                            )
                             .padding(start = 10.dp, end = 18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2036,37 +2098,52 @@ private fun VaultIntro(onDone: () -> Unit) {
                         ) { Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
                         Spacer(Modifier.width(9.dp))
                         Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
-        AnimatedVisibility(
-            visible = step >= 4,
-            enter = fadeIn(tween(420, easing = TcEase)) +
-                slideInVertically(tween(420, easing = TcEase)) { risePx }
-        ) {
-            Text("Private Vault", fontSize = 34.sp, fontWeight = FontWeight.Medium, color = TcInkNow)
         }
+        Spacer(Modifier.height(10.dp))
+        val titleAlpha by animateFloatAsState(
+            if (step >= 4) 1f else 0f, tween(420, easing = TcEase),
+            label = "vaultIntroTitle"
+        )
+        Text(
+            "Private Vault", fontSize = 34.sp,
+            fontWeight = FontWeight.ExtraBold, color = TcInkNow,
+            modifier = Modifier.align(Alignment.Start).graphicsLayer {
+                alpha = titleAlpha
+                translationY = (1f - titleAlpha) * risePx
+            }
+        )
         Spacer(Modifier.height(8.dp))
-        AnimatedVisibility(
-            visible = step >= 5,
-            enter = fadeIn(tween(420, easing = TcEase)) +
-                slideInVertically(tween(420, easing = TcEase)) { risePx }
-        ) {
-            Text(
-                "Encrypted on this phone, only your PIN opens it. Never stored on our servers.",
-                color = TcMutedNow, fontSize = 14.5.sp, lineHeight = 21.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-        }
-        Spacer(Modifier.height(28.dp))
-        AnimatedVisibility(
-            visible = step >= 6,
-            enter = fadeIn(tween(400, easing = TcEase)) +
-                slideInVertically(tween(400, easing = TcEase)) { risePx }
-        ) {
-            Text("Tap to continue", color = TcMutedNow, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-        }
+        val subAlpha by animateFloatAsState(
+            if (step >= 5) 1f else 0f, tween(420, easing = TcEase),
+            label = "vaultIntroSub"
+        )
+        Text(
+            "Encrypted on this phone, only your PIN opens it. Never stored on our servers.",
+            color = TcMutedNow, fontSize = 14.5.sp, lineHeight = 21.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+            modifier = Modifier.align(Alignment.Start).graphicsLayer {
+                alpha = subAlpha
+                translationY = (1f - subAlpha) * risePx
+            }
+        )
+        Spacer(Modifier.height(22.dp))
+        val hintAlpha by animateFloatAsState(
+            if (step >= 6) 1f else 0f, tween(400, easing = TcEase),
+            label = "vaultIntroHint"
+        )
+        Text(
+            "Tap to continue",
+            color = if (introDark) Color(0xFFC7D3E2) else Color(0xFF4C5966),
+            fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.graphicsLayer {
+                alpha = hintAlpha
+                translationY = (1f - hintAlpha) * risePx
+            }
+        )
+      }
     }
 }
 
@@ -2184,9 +2261,20 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
         }
     }
 
-    val lockBg by animateColorAsState(
-        if (unlocking) TcGreen else TcDarkCard,
-        tween(if (animationsEnabled) 380 else 0, easing = TcEase), label = "vaultLockBg"
+    val lockBgTop by animateColorAsState(
+        if (unlocking) Color(0xFF27B463) else Color(0xFF303D4E),
+        tween(if (animationsEnabled) 380 else 0, easing = TcEase),
+        label = "vaultLockBgTop"
+    )
+    val lockBgBottom by animateColorAsState(
+        if (unlocking) Color(0xFF0D7A4B) else Color(0xFF111720),
+        tween(if (animationsEnabled) 380 else 0, easing = TcEase),
+        label = "vaultLockBgBottom"
+    )
+    val padAlpha by animateFloatAsState(
+        if (unlocking) 0.32f else 1f,
+        tween(if (animationsEnabled) 300 else 0, easing = TcEase),
+        label = "vaultPinPadAlpha"
     )
     val ringScale by animateFloatAsState(
         if (unlocking) 1.22f else 0.92f,
@@ -2205,9 +2293,25 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
             contentAlignment = Alignment.Center
         ) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))
-                .background(TcCardNow).verticalScroll(rememberScrollState())
-                .padding(24.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(27.dp))
+                .background(
+                    Brush.linearGradient(
+                        if (LocalTcDarkTheme.current) {
+                            listOf(Color(0xFF2B384C), Color(0xFF141E2D))
+                        } else {
+                            listOf(Color(0xFFFBFDFF), Color(0xFFE7EEF5))
+                        }
+                    )
+                )
+                .border(
+                    1.dp,
+                    if (LocalTcDarkTheme.current) {
+                        Color.White.copy(alpha = 0.24f)
+                    } else Color(0xFF12171B).copy(alpha = 0.12f),
+                    RoundedCornerShape(27.dp)
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(21.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -2221,7 +2325,12 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                         )
                 )
                 Box(
-                    Modifier.size(56.dp).clip(RoundedCornerShape(19.dp)).background(lockBg),
+                    Modifier.size(56.dp).clip(RoundedCornerShape(19.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(lockBgTop, lockBgBottom)
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     val unlockAlpha by animateFloatAsState(
@@ -2251,17 +2360,21 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Private Vault", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = TcInkNow)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(11.dp))
+            Text("Private Vault", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
+            Spacer(Modifier.height(12.dp))
             Text(
                 status,
-                color = if (unlocking) Color(0xFF0D7A4B) else TcMutedNow,
-                fontSize = 14.sp,
+                color = when {
+                    unlocking && LocalTcDarkTheme.current -> Color(0xFF3DDC84)
+                    unlocking -> Color(0xFF0D7A4B)
+                    else -> TcMutedNow
+                },
+                fontSize = 15.5.sp, lineHeight = 22.sp,
                 fontWeight = if (unlocking) FontWeight.Bold else FontWeight.Normal,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val dots = maxOf(4, pin.length)
                 repeat(dots) { index ->
@@ -2284,25 +2397,54 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                             )
                             .border(
                                 2.dp,
-                                if (full) Color.Transparent else Color(0xFF9FB0C2),
+                                if (full) Color.Transparent else if (LocalTcDarkTheme.current) Color(0xFFAEBFD2) else Color(0xFF667585),
                                 CircleShape
                             )
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(17.dp))
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back")
             keys.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.graphicsLayer { alpha = padAlpha },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     row.forEach { key ->
                         if (key.isEmpty()) {
                             Spacer(Modifier.size(60.dp))
                         } else {
                             Box(
                                 Modifier.size(60.dp).clip(CircleShape)
-                                    .background(TcPaleNow)
-                                    .border(1.dp, TcDividerNow, CircleShape)
-                                    .pressScaleClick(enabled = !unlocking, onClick = { press(key) }),
+                                    .background(
+                                        Brush.linearGradient(
+                                            if (LocalTcDarkTheme.current) {
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.26f),
+                                                    Color.White.copy(alpha = 0.12f)
+                                                )
+                                            } else {
+                                                listOf(
+                                                    Color.White,
+                                                    Color(0xFFDFE8F1)
+                                                )
+                                            }
+                                        )
+                                    )
+                                    .border(
+                                        1.5.dp,
+                                        if (LocalTcDarkTheme.current) {
+                                            Color.White.copy(alpha = 0.42f)
+                                        } else {
+                                            Color(0xFF12171B).copy(alpha = 0.24f)
+                                        },
+                                        CircleShape
+                                    )
+                                    .pressScaleClick(
+                                        enabled = !unlocking,
+                                        pressedScale = 0.92f,
+                                        onClick = { press(key) }
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (key == "back") {
@@ -2311,7 +2453,7 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                                         tint = TcInkNow, modifier = Modifier.size(24.dp)
                                     )
                                 } else {
-                                    Text(key, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TcInkNow)
+                                    Text(key, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TcInkNow)
                                 }
                             }
                         }
@@ -2322,7 +2464,11 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
             if (hasPin && knownLength == 0 && pin.length >= 4 && !unlocking && !verifying) {
                 TextButton(onClick = { checkPin(pin) }) { Text("Unlock") }
             }
-            TextButton(onClick = onCancel, enabled = !unlocking) { Text("Cancel") }
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                onClick = onCancel, enabled = !unlocking,
+                modifier = Modifier.graphicsLayer { alpha = padAlpha }
+            ) { Text("Cancel") }
         }
         }
     }
@@ -2524,15 +2670,18 @@ private fun VaultScreen(
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         VaultStagger(0, 0L) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Lock vault", onClose)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 HandHeading("Private Vault", size = 27)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(TcGreen))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Unlocked · AES-256 encrypted", color = TcMutedNow, fontSize = 13.sp)
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(TcGreen))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Unlocked · end-to-end encrypted",
+                        color = TcMutedNow, fontSize = 15.sp
+                    )
                 }
             }
             if (onOpenVaultSettings != null) {
@@ -2546,7 +2695,7 @@ private fun VaultScreen(
         VaultStagger(0, 70L) {
         Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             Box(
-                Modifier.weight(1f).height(52.dp).clip(CircleShape).background(TcSelectedNow)
+                Modifier.weight(1f).height(48.dp).clip(CircleShape).background(TcSelectedNow)
                     .pressScaleClick(onClick = { addPicker.launch(arrayOf("*/*")) }),
                 contentAlignment = Alignment.Center
             ) {
@@ -2557,8 +2706,8 @@ private fun VaultScreen(
                 }
             }
             Box(
-                Modifier.weight(1f).height(52.dp).clip(CircleShape).background(TcCardNow)
-                    .border(1.5.dp, Color(0xFFD5DDE6), CircleShape)
+                Modifier.weight(1f).height(48.dp).clip(CircleShape).background(TcCardNow)
+                    .border(1.5.dp, if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f) else Color(0xFFD5DDE6), CircleShape)
                     .pressScaleClick(onClick = onClose),
                 contentAlignment = Alignment.Center
             ) {
@@ -2572,14 +2721,17 @@ private fun VaultScreen(
         }
         VaultStagger(0, 130L) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 11.dp),
+            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Vault files", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp,
-                modifier = Modifier.weight(1f)
+                "Vault files", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp
             )
-            Text("${entries.size}", color = TcMutedNow, fontSize = 16.sp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${entries.size}", color = TcFaintNow, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         }
         if (entries.isEmpty()) {
@@ -2591,28 +2743,33 @@ private fun VaultScreen(
                 Icon(Icons.Default.Shield, null, tint = TcMutedNow, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Vault files are encrypted on this phone. Only your PIN opens them.",
-                    color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.sp
+                    "Vault files are encrypted on this phone before they reach Telegram. Only your PIN opens them.",
+                    color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.5.sp
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(
                     entries,
                     key = { _, entry -> entry.file.absolutePath }
                 ) { position, entry ->
                     VaultStagger(position) {
-                    WhiteCard(Modifier.fillMaxWidth(), onClick = { openEntry(entry) }) {
+                    WhiteCard(
+                        Modifier.fillMaxWidth(), onClick = { openEntry(entry) },
+                        radius = 22.dp
+                    ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
+                            Modifier.fillMaxWidth().padding(
+                                horizontal = 14.dp, vertical = 11.dp
+                            ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FileTypeBadge(entry.displayName, false)
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(13.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     entry.displayName, maxLines = 1,
-                                    fontWeight = FontWeight.Medium, fontSize = 17.sp
+                                    fontWeight = FontWeight.SemiBold, fontSize = 17.sp
                                 )
                                 val ext = entry.displayName
                                     .substringAfterLast('.', "").uppercase()
@@ -2620,7 +2777,7 @@ private fun VaultScreen(
                                     (if (ext.isNotBlank()) "$ext · " else "") +
                                         tcFormatSize(entry.sizeBytes) +
                                         if (entry.encrypted) " · encrypted" else "",
-                                    color = TcMutedNow, fontSize = 14.sp
+                                    color = TcMutedNow, fontSize = 13.5.sp
                                 )
                             }
                             Icon(
@@ -2658,8 +2815,8 @@ private fun VaultScreen(
                         Icon(Icons.Default.Shield, null, tint = TcMutedNow, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Vault files are encrypted on this phone. Only your PIN opens them.",
-                            color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.sp
+                            "Vault files are encrypted on this phone before they reach Telegram. Only your PIN opens them.",
+                            color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.5.sp
                         )
                     }
                 }
@@ -2723,7 +2880,7 @@ fun VaultSettingsScreen(
             .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp),
+            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
@@ -2737,7 +2894,7 @@ fun VaultSettingsScreen(
             }
         }
         WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Column(Modifier.padding(horizontal = 17.dp, vertical = 6.dp)) {
                 VaultSettingsRow(
                     Icons.Default.Lock, "Open vault",
                     "Enter your PIN to see vault files", onOpenVault
@@ -2772,7 +2929,7 @@ fun VaultSettingsScreen(
         Text(
             "If both the PIN and recovery key are lost, vault files " +
                 "cannot be recovered, not even by TeleCloud.",
-            color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.sp,
+            color = TcMutedNow, fontSize = 15.5.sp, lineHeight = 22.5.sp,
             modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 16.dp)
         )
     }
@@ -2944,19 +3101,26 @@ private fun VaultSettingsRow(
 ) {
     Row(
         Modifier.fillMaxWidth().pressScaleClick(onClick = onClick)
-            .padding(vertical = 11.dp),
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(TcPaleNow),
+            Modifier.size(42.dp).clip(CircleShape).background(TcPaleNow)
+                .border(
+                    1.dp,
+                    if (LocalTcDarkTheme.current) {
+                        Color.White.copy(alpha = 0.16f)
+                    } else Color(0xFF12171B).copy(alpha = 0.13f),
+                    CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = TcInkNow, modifier = Modifier.size(22.dp))
+            Icon(icon, null, tint = TcInkNow, modifier = Modifier.size(21.dp))
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text(subtitle, color = TcMutedNow, fontSize = 14.sp)
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp)
+            Text(subtitle, color = TcMutedNow, fontSize = 13.5.sp)
         }
         Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
     }

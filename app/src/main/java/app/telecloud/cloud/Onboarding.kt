@@ -52,7 +52,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -74,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -267,7 +267,10 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
                                             )
                                         } else Modifier
                                     )
-                                    .pressScaleClick(pressedScale = 0.9f) { goTo(i) }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { goTo(i) }
                             )
                         }
                     }
@@ -275,7 +278,8 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
                     BlackCircleButton(
                         Icons.Default.ArrowForward, "Next",
                         { goTo(page + 1) }, size = 58,
-                        iconSize = 24, iconShiftOnPress = true
+                        iconSize = 24, iconShiftOnPress = true,
+                        pressDurationMs = 180
                     )
                 }
             } else {
@@ -357,14 +361,21 @@ private fun rememberOnceElapsed(enabled: Boolean, capMs: Int): Int {
 private fun progressBetween(t: Int, start: Int, end: Int): Float =
     ((t - start).toFloat() / (end - start).coerceAtLeast(1)).coerceIn(0f, 1f)
 
-private fun keyframe(fraction: Float, points: List<Pair<Float, Float>>): Float {
+private fun keyframe(
+    fraction: Float,
+    points: List<Pair<Float, Float>>,
+    easing: androidx.compose.animation.core.Easing? = null
+): Float {
     if (fraction <= points.first().first) return points.first().second
     for (i in 1 until points.size) {
         val (x1, y1) = points[i]
         if (fraction <= x1) {
             val (x0, y0) = points[i - 1]
             val local = (fraction - x0) / (x1 - x0).coerceAtLeast(0.0001f)
-            return y0 + (y1 - y0) * local
+            // CSS applies the animation timing function inside each
+            // keyframe segment, not across the whole loop.
+            val eased = easing?.transform(local) ?: local
+            return y0 + (y1 - y0) * eased
         }
     }
     return points.last().second
@@ -387,7 +398,8 @@ private fun OnboardingText(
         if (entered) 1f else 0f,
         tween(
             if (animationsEnabled) 380 else 0,
-            delayMillis = if (primerStyle) 100 else 50, easing = TcEase
+            delayMillis = if (!animationsEnabled) 0 else if (primerStyle) 100 else 50,
+            easing = TcEase
         ),
         label = "obHeading"
     )
@@ -395,7 +407,8 @@ private fun OnboardingText(
         if (entered) 1f else 0f,
         tween(
             if (animationsEnabled) 380 else 0,
-            delayMillis = if (primerStyle) 180 else 130, easing = TcEase
+            delayMillis = if (!animationsEnabled) 0 else if (primerStyle) 180 else 130,
+            easing = TcEase
         ),
         label = "obSubcopy"
     )
@@ -505,7 +518,8 @@ private fun MockRow(
                 .tcGlassSurface(
                     RoundedCornerShape(12.dp), small = true,
                     fillColors = if (skeleton) {
-                        listOf(TcSkeletonNow, TcSkeletonNow)
+                        if (palette.dark) listOf(TcSkeletonNow, TcSkeletonNow)
+                        else listOf(Color(0xFFE3EAF1), Color(0xFFE3EAF1))
                     } else listOf(tileBg, tileBg),
                     borderColor = Color.White.copy(alpha = 0.42f),
                     shadowScale = if (skeleton) 0f else 1f
@@ -513,7 +527,19 @@ private fun MockRow(
             contentAlignment = Alignment.Center
         ) {
             if (!skeleton) {
-                Icon(icon, null, tint = tileFg, modifier = Modifier.size(18.dp))
+                Icon(
+                    icon, null,
+                    // Light theme deepens pastel tile glyphs
+                    // (brightness .74 in the UI file).
+                    tint = if (!palette.dark && tileFg != Color.White) {
+                        tileFg.copy(
+                            red = tileFg.red * 0.74f,
+                            green = tileFg.green * 0.74f,
+                            blue = tileFg.blue * 0.74f
+                        )
+                    } else tileFg,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
         Spacer(Modifier.width(11.dp))
@@ -521,12 +547,12 @@ private fun MockRow(
             if (skeleton) {
                 Box(
                     Modifier.width(118.dp).height(13.dp).clip(RoundedCornerShape(6.dp))
-                        .background(TcSkeletonNow)
+                        .background(if (palette.dark) TcSkeletonNow else Color(0xFFE3EAF1))
                 )
                 Spacer(Modifier.height(5.dp))
                 Box(
                     Modifier.width(74.dp).height(11.dp).clip(RoundedCornerShape(6.dp))
-                        .background(TcSkeletonNow)
+                        .background(if (palette.dark) TcSkeletonNow else Color(0xFFE3EAF1))
                 )
             } else {
                 Text(
@@ -537,16 +563,20 @@ private fun MockRow(
                             withStyle(
                                 SpanStyle(
                                     background = Color(0xFFFFDE78).copy(alpha = 0.55f),
-                                    color = TcInk
+                                    color = palette.ink
                                 )
                             ) { append(name.substring(start, start + highlight.length)) }
                             append(name.substring(start + highlight.length))
                         } else append(name)
                     },
-                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.ink,
+                    fontSize = 15.sp, lineHeight = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold, color = palette.ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                Text(detail, color = palette.muted, fontSize = 12.5.sp)
+                Text(
+                    detail, color = palette.muted, fontSize = 12.5.sp,
+                    lineHeight = 17.8.sp, fontWeight = FontWeight.Medium
+                )
                 if (progress != null) {
                     Spacer(Modifier.height(7.dp))
                     Box(
@@ -556,7 +586,7 @@ private fun MockRow(
                         Box(
                             Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
                                 .height(4.dp).clip(CircleShape)
-                                .background(palette.ink)
+                                .background(TcInk)
                         )
                     }
                 }
@@ -618,6 +648,13 @@ private fun BackupPage(animationsEnabled: Boolean) {
                             borderColor = if (complete) {
                                 Color(0xFF12171B).copy(alpha = 0.55f)
                             } else Color(0xFF5A697A).copy(alpha = 0.28f)
+                        )
+                        .border(
+                            2.dp,
+                            if (complete) {
+                                Color(0xFF12171B).copy(alpha = 0.55f)
+                            } else Color(0xFF5A697A).copy(alpha = 0.28f),
+                            CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -640,7 +677,7 @@ private fun BackupPage(animationsEnabled: Boolean) {
                 Canvas(Modifier.size(140.dp)) {
                     if (ringProgress > 0f) {
                         drawArc(
-                            color = palette.ink.copy(alpha = ringAlpha),
+                            color = TcInk.copy(alpha = ringAlpha),
                             startAngle = -90f,
                             sweepAngle = 360f * ringProgress,
                             useCenter = false,
@@ -662,7 +699,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
                             0f to 16f, 0.04f to 16f, 0.27f to -72f, 0.33f to -84f,
                             0.37f to 16f, 0.56f to -72f, 0.62f to -84f,
                             0.66f to 16f, 0.85f to -72f, 0.89f to -84f, 1f to -84f
-                        )
+                        ),
+                        easing = TcEase
                     )
                     val chipAlpha = keyframe(
                         chipFraction,
@@ -671,7 +709,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
                             0.31f to 0f, 0.37f to 0f, 0.42f to 1f, 0.56f to 1f,
                             0.60f to 0f, 0.66f to 0f, 0.71f to 1f, 0.85f to 1f,
                             0.89f to 0f, 1f to 0f
-                        )
+                        ),
+                        easing = TcEase
                     )
                     val chipScale = keyframe(
                         chipFraction,
@@ -679,7 +718,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
                             0f to 0.8f, 0.27f to 0.6f, 0.33f to 0.52f,
                             0.37f to 0.8f, 0.56f to 0.6f, 0.62f to 0.52f,
                             0.66f to 0.8f, 0.85f to 0.6f, 1f to 0.52f
-                        )
+                        ),
+                        easing = TcEase
                     )
                     Box(
                         Modifier.offset(y = (86 + chipY).dp)
@@ -695,7 +735,7 @@ private fun BackupPage(animationsEnabled: Boolean) {
                     ) {
                         Icon(
                             Icons.Default.InsertDriveFile, null,
-                            tint = Color(0xFF6D4FE0), modifier = Modifier.size(16.dp)
+                            tint = Color(0xFF6D4FE0), modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -711,10 +751,13 @@ private fun BackupPage(animationsEnabled: Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (complete) "Backed up to Telegram" else "Backing up to Telegram",
-                        fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         color = palette.ink, modifier = Modifier.weight(1f)
                     )
-                    Text("$done/3", color = palette.faint, fontSize = 13.sp)
+                    Text(
+                        "$done/3", color = palette.faint, fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 Spacer(Modifier.height(2.dp))
                 val samples = listOf(
@@ -745,7 +788,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
                                     } else 1f
                                     val tickScale = keyframe(
                                         pop,
-                                        listOf(0f to 0.3f, 0.6f to 1.28f, 1f to 1f)
+                                        listOf(0f to 0.3f, 0.6f to 1.28f, 1f to 1f),
+                                        easing = TcSpringEasing
                                     )
                                     Box(
                                         Modifier.size(23.dp).graphicsLayer {
@@ -762,9 +806,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
                                     }
                                 }
                                 isActive -> Text(
-                                    "${(activeProgress * 100).toInt()}%",
-                                    color = palette.ink, fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    "${kotlin.math.round(activeProgress * 100).toInt()}%",
+                                    color = palette.ink, fontSize = 12.5.sp
                                 )
                                 else -> Text(
                                     "Waiting", color = palette.faint, fontSize = 12.5.sp
@@ -779,7 +822,8 @@ private fun BackupPage(animationsEnabled: Boolean) {
             heading = "Your Telegram,\nnow a cloud drive.",
             body = "Room for files of every size. Photos, videos and documents " +
                 "stay inside your own Telegram account.",
-            animationsEnabled = animationsEnabled
+            animationsEnabled = animationsEnabled,
+            headingTop = 32
         )
     }
 }
@@ -802,8 +846,8 @@ private fun SearchPage(animationsEnabled: Boolean) {
     var manualChip by remember { mutableStateOf<Int?>(null) }
     val effectivePhase = when (manualChip) {
         null -> phase
-        1 -> 3
-        else -> 2
+        0 -> 2
+        else -> 3
     }
     val query = when (effectivePhase) {
         0 -> "Search everything"
@@ -816,7 +860,7 @@ private fun SearchPage(animationsEnabled: Boolean) {
         tween(if (animationsEnabled) 400 else 0, easing = TcEase),
         label = "obMatchAlpha"
     )
-    val caretOn = animationsEnabled && phase == 1 && (t / 500) % 2 == 0
+    val caretOn = animationsEnabled && manualChip == null && phase == 1 && t % 1000 < 550
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -838,7 +882,14 @@ private fun SearchPage(animationsEnabled: Boolean) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                query + if (caretOn) "|" else "",
+                buildAnnotatedString {
+                    append(query)
+                    if (caretOn) {
+                        withStyle(SpanStyle(color = TcInk.copy(alpha = 0.75f))) {
+                            append("|")
+                        }
+                    }
+                },
                 color = if (effectivePhase == 0) palette.faint else palette.ink,
                 fontSize = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
             )
@@ -871,7 +922,8 @@ private fun SearchPage(animationsEnabled: Boolean) {
                     manualChip = it
                     Toast.makeText(
                         context,
-                        listOf("All", "Photos", "Docs", "Videos")[it],
+                        listOf("All", "Photos", "Docs", "Videos")[it] +
+                            " filter (onboarding demo)",
                         Toast.LENGTH_SHORT
                     ).show()
                 },
@@ -924,7 +976,8 @@ private fun SearchPage(animationsEnabled: Boolean) {
                     heading = "Everything,\nin its place.",
                     body = "Smart folders and instant search keep every file " +
                         "on your phone easy to find.",
-                    animationsEnabled = animationsEnabled
+                    animationsEnabled = animationsEnabled,
+                    headingTop = 32
                 )
             }
         }
@@ -955,7 +1008,7 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(bottom = 116.dp)
     ) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val stageSize = minOf(300.dp, maxWidth)
             val scale = stageSize / 300.dp
@@ -1012,13 +1065,16 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                         }
                     }
                     // Centre logo.
-                    val hubProgress = progressBetween(popElapsed, 0, 450)
+                    val hubProgress = TcSpringEasing.transform(
+                        progressBetween(popElapsed, 0, 450)
+                    )
                     TeleCloudLogo(
                         Modifier.align(Alignment.Center).size(80.dp).graphicsLayer {
-                            alpha = hubProgress
+                            alpha = hubProgress.coerceIn(0f, 1f)
                             val s = 0.7f + 0.3f * hubProgress
                             scaleX = s; scaleY = s
-                        }
+                        },
+                        cornerRadius = 24.dp
                     )
                     // Six tiles on the orbit, clockwise from the top.
                     tiles.forEachIndexed { index, tile ->
@@ -1027,7 +1083,8 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                         val centreY = 150 + 108 * sin(angle)
                         val pop = progressBetween(popElapsed, 100 + index * 100, 600 + index * 100)
                         val popScale = keyframe(
-                            pop, listOf(0f to 0.55f, 0.6f to 1.08f, 1f to 1f)
+                            pop, listOf(0f to 0.55f, 0.6f to 1.08f, 1f to 1f),
+                            easing = TcSpringEasing
                         )
                         val starLocal = (loopElapsed - (450 + index * 250) + 4600) % 4600
                         val starFraction = starLocal / 4600f
@@ -1036,12 +1093,14 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                             listOf(
                                 0f to 0f, 0.07f to 1.22f, 0.11f to 1f,
                                 0.86f to 1f, 0.93f to 0f, 1f to 0f
-                            )
+                            ),
+                            easing = TcSpringEasing
                         )
                         val starAlpha = if (animationsEnabled) {
                             keyframe(
                                 starFraction,
-                                listOf(0f to 0f, 0.07f to 1f, 0.86f to 1f, 0.93f to 0f, 1f to 0f)
+                                listOf(0f to 0f, 0.07f to 1f, 0.86f to 1f, 0.93f to 0f, 1f to 0f),
+                                easing = TcSpringEasing
                             )
                         } else 1f
                         Box(
@@ -1061,7 +1120,14 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    tile.icon, null, tint = tile.color,
+                                    tile.icon, null,
+                                    tint = if (!palette.dark) {
+                                        tile.color.copy(
+                                            red = tile.color.red * 0.74f,
+                                            green = tile.color.green * 0.74f,
+                                            blue = tile.color.blue * 0.74f
+                                        )
+                                    } else tile.color,
                                     modifier = Modifier.size(tile.iconSize.dp)
                                 )
                             }
@@ -1080,7 +1146,7 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                                         scaleX = s; scaleY = s
                                         rotationZ = (1f - s) * -30f
                                     }
-                                    .clip(CircleShape).background(TcSelectedNow),
+                                    .clip(CircleShape).background(TcInk),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -1093,13 +1159,17 @@ private fun FileTypesPage(animationsEnabled: Boolean) {
                 }
             }
         }
-        OnboardingText(
-            heading = "Every file,\none cloud.",
+        Box(Modifier.offset(y = (-2).dp)) {
+            Column {
+                OnboardingText(
+                    heading = "Every file,\none cloud.",
             body = "Photos, videos, music and documents stay in step, " +
                 "share anything, it travels with you.",
-            animationsEnabled = animationsEnabled,
-            headingTop = 0
-        )
+                    animationsEnabled = animationsEnabled,
+                    headingTop = 0
+                )
+            }
+        }
     }
 }
 
@@ -1112,14 +1182,20 @@ private fun PrivatePage(animationsEnabled: Boolean) {
     val loopElapsed = rememberLoopElapsed(animationsEnabled, periodMs = 2600, endValue = 0)
     // UI file shielddraw .95s --ease (fill from 55%), tickdraw
     // .4s --ease delayed .55s: ease the linear clock progress.
-    val shieldProgress = TcEase.transform(progressBetween(elapsed, 0, 950))
-    val fillProgress = TcEase.transform(progressBetween(elapsed, 520, 950))
+    val shieldProgress = TcEase.transform(progressBetween(elapsed, 0, 522))
+    val fillProgress = TcEase.transform(progressBetween(elapsed, 522, 950))
     val tickProgress = TcEase.transform(progressBetween(elapsed, 550, 950))
     val pulseFraction = if (elapsed > 1150) loopElapsed / 2600f else 0f
     val pulseAlpha = if (elapsed > 1150 && animationsEnabled) {
-        keyframe(pulseFraction, listOf(0f to 0.55f, 0.7f to 0f, 1f to 0f))
+        keyframe(
+            pulseFraction, listOf(0f to 0.55f, 0.7f to 0f, 1f to 0f),
+            easing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.58f, 1f)
+        )
     } else 0f
-    val pulseScale = keyframe(pulseFraction, listOf(0f to 0.92f, 0.7f to 1.28f, 1f to 1.28f))
+    val pulseScale = keyframe(
+        pulseFraction, listOf(0f to 0.92f, 0.7f to 1.28f, 1f to 1.28f),
+        easing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.58f, 1f)
+    )
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -1133,15 +1209,16 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                     .tcGlassSurface(
                         CircleShape,
                         fillColors = listOf(palette.glassSoft, palette.glassSoft),
-                        borderColor = palette.glassLine
+                        borderColor = Color(0xFF5A697A).copy(alpha = 0.30f)
                     )
+                    .border(2.dp, Color(0xFF5A697A).copy(alpha = 0.30f), CircleShape)
             )
             Box(
                 Modifier.size(116.dp).graphicsLayer {
                     alpha = pulseAlpha
                     scaleX = pulseScale; scaleY = pulseScale
                 }.border(
-                    2.dp, palette.ink.copy(alpha = 0.16f), CircleShape
+                    2.dp, TcInk.copy(alpha = 0.16f), CircleShape
                 )
             )
             Canvas(Modifier.size(98.dp)) {
@@ -1164,7 +1241,7 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                     close()
                 }
                 if (fillProgress > 0f) {
-                    drawPath(shield, color = palette.ink.copy(alpha = fillProgress))
+                    drawPath(shield, color = TcInk.copy(alpha = fillProgress))
                 }
                 val measure = PathMeasure().apply { setPath(shield, false) }
                 val segment = Path()
@@ -1172,7 +1249,7 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                     0f, measure.length * shieldProgress, segment, true
                 )
                 drawPath(
-                    segment, color = palette.ink,
+                    segment, color = TcInk,
                     style = Stroke(
                         width = 2f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round
                     )
@@ -1189,7 +1266,7 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                         0f, tickMeasure.length * tickProgress, tickSegment, true
                     )
                     drawPath(
-                        tickSegment, color = palette.onInk,
+                        tickSegment, color = Color.White,
                         style = Stroke(
                             width = 4f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round
                         )
@@ -1236,7 +1313,8 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                        text, fontSize = 13.5.sp, lineHeight = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = palette.ink, maxLines = 1
                     )
                 }
@@ -1249,7 +1327,7 @@ private fun PrivatePage(animationsEnabled: Boolean) {
                     body = "Your files stay in your Telegram account, not on " +
                         "our servers, the keys stay with you.",
                     animationsEnabled = animationsEnabled,
-                    headingTop = 36
+                    headingTop = 38
                 )
             }
         }
@@ -1267,13 +1345,16 @@ private fun PermissionPrimerPage(animationsEnabled: Boolean) {
         val local = (t - delayMs + 4400) % 4400
         val f = local / 4400f
         val alpha = keyframe(
-            f, listOf(0f to 0f, 0.16f to 1f, 0.74f to 1f, 0.90f to 0f, 1f to 0f)
+            f, listOf(0f to 0f, 0.16f to 1f, 0.74f to 1f, 0.90f to 0f, 1f to 0f),
+            easing = TcEase
         )
         val y = keyframe(
-            f, listOf(0f to 54f, 0.16f to 0f, 0.44f to -6f, 0.74f to 0f, 0.90f to 52f, 1f to 52f)
+            f, listOf(0f to 54f, 0.16f to 0f, 0.44f to -6f, 0.74f to 0f, 0.90f to 52f, 1f to 52f),
+            easing = TcEase
         )
         val scale = keyframe(
-            f, listOf(0f to 0.84f, 0.16f to 1f, 0.74f to 1f, 0.90f to 0.86f, 1f to 0.86f)
+            f, listOf(0f to 0.84f, 0.16f to 1f, 0.74f to 1f, 0.90f to 0.86f, 1f to 0.86f),
+            easing = TcEase
         )
         return Triple(alpha, y, scale)
     }
@@ -1281,18 +1362,20 @@ private fun PermissionPrimerPage(animationsEnabled: Boolean) {
     val lockFraction = t / 4400f
     val lockGreen = if (!animationsEnabled) 1f else keyframe(
         lockFraction,
-        listOf(0f to 0f, 0.08f to 0f, 0.20f to 1f, 0.78f to 1f, 0.90f to 0f, 1f to 0f)
+        listOf(0f to 0f, 0.08f to 0f, 0.20f to 1f, 0.78f to 1f, 0.90f to 0f, 1f to 0f),
+        easing = TcEase
     )
     val labelAlpha = if (!animationsEnabled) 1f else keyframe(
         lockFraction,
-        listOf(0f to 0.35f, 0.10f to 0.35f, 0.24f to 1f, 0.80f to 1f, 0.92f to 0.35f, 1f to 0.35f)
+        listOf(0f to 0.35f, 0.10f to 0.35f, 0.24f to 1f, 0.80f to 1f, 0.92f to 0.35f, 1f to 0.35f),
+        easing = TcEase
     )
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(bottom = 104.dp)
     ) {
-        Spacer(Modifier.height(64.dp))
+        Spacer(Modifier.height(52.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.size(width = 252.dp, height = 212.dp)
@@ -1333,13 +1416,15 @@ private fun PermissionPrimerPage(animationsEnabled: Boolean) {
                         .clip(RoundedCornerShape(17.dp))
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFFFF9A5C), Color(0xFFF2708A), Color(0xFF4A3A8C))
+                                0f to Color(0xFFFF9A5C),
+                                0.54f to Color(0xFFF2708A),
+                                1f to Color(0xFF4A3A8C)
                             )
                         )
                 ) {
                     Box(
-                        Modifier.align(Alignment.Center).offset(y = 8.dp)
-                            .size(26.dp).clip(CircleShape)
+                        Modifier.align(Alignment.Center).offset(y = 9.dp)
+                            .size(22.dp).clip(CircleShape)
                             .background(Color(0xFFFFE9B8))
                     )
                 }
@@ -1413,12 +1498,12 @@ private fun PermissionPrimerPage(animationsEnabled: Boolean) {
                             .graphicsLayer { alpha = labelAlpha }
                     ) {
                         Text(
-                            "Your files", fontSize = 16.5.sp,
+                            "Your files", fontSize = 16.5.sp, lineHeight = 19.sp,
                             fontWeight = FontWeight.Bold, color = Color(0xFF5C4303)
                         )
                         Text(
                             "Photos · Videos · Docs", fontSize = 13.sp,
-                            color = Color(0xFF7A5A10)
+                            lineHeight = 15.sp, color = Color(0xFF7A5A10)
                         )
                     }
                 }
@@ -1430,12 +1515,17 @@ private fun PermissionPrimerPage(animationsEnabled: Boolean) {
                             val s = 0.88f + 0.12f * lockGreen
                             scaleX = s; scaleY = s
                         }
+                        .shadow(
+                            elevation = (12 * lockGreen).dp, shape = CircleShape,
+                            ambientColor = TcGreen.copy(alpha = 0.42f),
+                            spotColor = TcGreen.copy(alpha = 0.42f)
+                        )
                         .clip(CircleShape)
                         .background(lerp(Color(0xFF20252B), TcGreen, lockGreen)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        if (lockGreen > 0.5f) Icons.Default.LockOpen else Icons.Default.Lock,
+                        Icons.Default.LockOpen,
                         null, tint = Color.White, modifier = Modifier.size(26.dp)
                     )
                 }
@@ -1472,7 +1562,10 @@ private fun PrimerAllowPill(
     LaunchedEffect(Unit) { entered = true }
     val entrance by animateFloatAsState(
         if (entered) 1f else 0f,
-        tween(if (animationsEnabled) 380 else 0, delayMillis = 260, easing = TcEase),
+        tween(
+            if (animationsEnabled) 380 else 0,
+            delayMillis = if (animationsEnabled) 260 else 0, easing = TcEase
+        ),
         label = "primerAllowEntrance"
     )
     val scale by animateFloatAsState(

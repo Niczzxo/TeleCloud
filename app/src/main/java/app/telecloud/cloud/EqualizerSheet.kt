@@ -344,7 +344,7 @@ internal fun PlayerSheetScaffold(
     TcSheetWindow(onDismiss = onDismiss, showGrab = false) {
         // Player-sheet top padding 20 (HTML:3156) over the sheet
         // 12 top padding TcBottomSheet already applied.
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp, bottom = 1.dp)) {
             content(colors)
         }
     }
@@ -630,7 +630,7 @@ internal fun PlayerSheetSectionLabel(text: String, colors: PlayerSheetColors) {
         color = colors.subText,
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.9.sp,
+        letterSpacing = 0.99.sp,
         modifier = Modifier.padding(top = 14.dp, bottom = 9.dp)
     )
 }
@@ -659,6 +659,7 @@ internal fun PlayerSheetChip(
     )
     Box(
         modifier
+            .heightIn(min = 38.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
             .background(chipBg)
@@ -753,7 +754,7 @@ internal fun PlayerSheetToggleRow(
         // (HTML:3056-3062). Material Switch timing/size differ.
         val toggleEase = CubicBezierEasing(0.32f, 0.72f, 0.24f, 1f)
         val knobLeft by animateDpAsState(
-            if (checked) 28.dp else 4.dp, tween(220, easing = toggleEase),
+            if (checked) 30.dp else 6.dp, tween(220, easing = toggleEase),
             label = "psToggleKnob"
         )
         val trackColor by animateColorAsState(
@@ -776,7 +777,7 @@ internal fun PlayerSheetToggleRow(
                 .toggleable(value = checked, role = Role.Switch) { onCheckedChange(it) }
         ) {
             Box(
-                Modifier.offset(x = knobLeft, y = 4.dp)
+                Modifier.offset(x = knobLeft, y = 6.dp)
                     .size(20.dp)
                     .shadow(1.dp, CircleShape, clip = false)
                     .clip(CircleShape)
@@ -815,10 +816,10 @@ internal fun PlayerSheetMenuRow(
             Text(value, color = colors.subText, fontSize = 14.5.sp)
         }
         if (showChevron) {
-            Spacer(Modifier.width(6.dp))
+            if (value.isNotBlank()) Spacer(Modifier.width(6.dp))
             Icon(
                 Icons.Default.ChevronRight, null,
-                tint = colors.subText, modifier = Modifier.size(20.dp)
+                tint = colors.subText, modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -1004,6 +1005,7 @@ internal fun EqualizerSheetContent(
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .padding(top = 10.dp)
+            .heightIn(min = 44.dp)
             .clickable {
                 onStateChange(EqualizerState())
                 Toast.makeText(context, "Equalizer reset", Toast.LENGTH_SHORT).show()

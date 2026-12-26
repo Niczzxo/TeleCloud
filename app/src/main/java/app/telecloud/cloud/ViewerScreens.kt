@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -607,7 +608,7 @@ fun PhotoViewerScreen(
                         // padding 8/34/14 around 64 actions
                         // (HTML:2792,2810): caption bottom edge sits
                         // 16 above the footer top edge, 8+64+14+16.
-                        .padding(start = 18.dp, end = 18.dp, bottom = 102.dp)
+                        .padding(start = 18.dp, end = 18.dp, bottom = 94.dp)
                 ) {
                     if (currentItem.dateAddedMs > 0L) {
                         val date = java.util.Date(currentItem.dateAddedMs)
@@ -687,7 +688,7 @@ fun PhotoViewerScreen(
                     // HTML .viewer-actions padding 8/34/14
                     // (HTML:2810); the gradient above the actions
                     // is the stage ::after fade (HTML:2791).
-                    .padding(top = 8.dp, bottom = 14.dp),
+                    .padding(top = 28.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // UI file order: Upload or Download first, then Share
@@ -748,22 +749,34 @@ private fun ViewerMoreRow(
     onClick: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().pressScaleClick(onClick = onClick)
-            .padding(vertical = 11.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .pressScaleClick(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            icon, null,
-            tint = tint ?: if (danger) Color(0xFFB3261E) else TcInkNow,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(Modifier.width(14.dp))
+        Box(
+            Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+                .background(TcPaleNow),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon, null,
+                tint = tint ?: if (danger) Color(0xFFD64545) else TcInkNow,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(Modifier.width(15.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                color = if (danger) Color(0xFFB3261E) else TcInkNow
+                title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                color = if (danger) Color(0xFFD64545) else TcInkNow
             )
-            if (subtitle.isNotBlank()) Text(subtitle, color = TcMutedNow, fontSize = 13.sp)
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle, color = TcMutedNow, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
         }
     }
 }
@@ -2033,7 +2046,7 @@ fun VideoViewerScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         if (settings.subtitleBackgroundBox) {
-                            Color.Black.copy(alpha = 0.65f)
+                            Color.Black.copy(alpha = 0.68f)
                         } else {
                             Color.Transparent
                         }
@@ -2043,7 +2056,7 @@ fun VideoViewerScreen(
                 Text(
                     captionText.orEmpty(),
                     color = Color.White,
-                    fontSize = (16f * settings.subtitleTextSizePercent / 100f).sp,
+                    fontSize = (15f * settings.subtitleTextSizePercent / 100f).sp,
                     lineHeight = (21f * settings.subtitleTextSizePercent / 100f).sp,
                     textAlign = TextAlign.Center
                 )
@@ -2059,7 +2072,11 @@ fun VideoViewerScreen(
                 scaleIn(tween(180, easing = TcEase), initialScale = 0.94f),
             exit = fadeOut(tween(180, easing = TcEase)) +
                 scaleOut(tween(180, easing = TcEase), targetScale = 0.94f),
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(
+                    top = (androidx.compose.ui.platform.LocalConfiguration.current
+                        .screenHeightDp * 0.17f).dp
+                )
         ) {
             Row(
                 Modifier.clip(CircleShape)
@@ -2110,17 +2127,19 @@ fun VideoViewerScreen(
             Box(
                 Modifier.align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(16.dp)
-                    .size(48.dp)
+                    .padding(start = 16.dp, bottom = 10.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
                     .clickable {
                         locked = false
                         interact()
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Lock, "Unlock controls", tint = Color.White)
+                Icon(
+                    Icons.Default.Lock, "Unlock controls", tint = TcBlue,
+                    modifier = Modifier.size(25.dp)
+                )
             }
         }
 

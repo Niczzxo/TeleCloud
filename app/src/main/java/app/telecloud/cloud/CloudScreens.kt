@@ -58,19 +58,12 @@ private fun cloudKind(file: TelegramCloudFile): FileKind = when {
 
 @Composable
 fun CloudSkeletonRows() {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(4) {
-            WhiteCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).tcShimmer())
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Box(Modifier.width(170.dp).height(14.dp).clip(CircleShape).tcShimmer())
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.width(100.dp).height(11.dp).clip(CircleShape).tcShimmer())
-                    }
-                }
-            }
+            Box(
+                Modifier.fillMaxWidth().height(74.dp)
+                    .clip(RoundedCornerShape(14.dp)).tcShimmer()
+            )
         }
     }
 }
@@ -189,7 +182,7 @@ fun CloudOverviewScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -208,7 +201,6 @@ fun CloudOverviewScreen(
                 modifier = Modifier.graphicsLayer { rotationZ = refreshRotation }
             )
         }
-        Spacer(Modifier.height(10.dp))
         Column(
             Modifier.fillMaxWidth()
                 // HTML .darkcard final cascade: --dark-glass
@@ -224,7 +216,7 @@ fun CloudOverviewScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // HTML .darkcard .logo holds the TeleCloud logo
                 // image, not a cloud icon (HTML:1507).
-                TeleCloudLogo(Modifier.size(44.dp), cornerRadius = 13.dp)
+                TeleCloudLogo(Modifier.size(40.dp), cornerRadius = 12.dp)
                 Spacer(Modifier.width(12.dp))
                 Text(
                     "Used in TeleCloud", color = Color(0xFFA7B4C4),
@@ -242,7 +234,7 @@ fun CloudOverviewScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(tcFormatSize(knownBytes), color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Bold)
+            Text(tcFormatSize(knownBytes), color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 if (countsComplete) "${files.size} files"
                 else "${files.size} files loaded",
@@ -260,8 +252,8 @@ fun CloudOverviewScreen(
         }
 
         Spacer(Modifier.height(14.dp))
-        WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
+        WhiteCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Column(Modifier.padding(16.dp)) {
                 OvCardTitle("Structure")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StructureTile("Main folders", "$mainFolderCount", Modifier.weight(1f), onOpenCloud)
@@ -280,14 +272,14 @@ fun CloudOverviewScreen(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
+        Spacer(Modifier.height(12.dp))
+        WhiteCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Column(Modifier.padding(16.dp)) {
                 OvCardTitle("By type")
                 if (knownBytes > 0) {
                     Row(
                         Modifier.fillMaxWidth().height(9.dp).clip(CircleShape)
-                            .background(TcSegmentTrack)
+                            .background(TcSegmentTrackNow)
                     ) {
                         kindOrder.forEach { kind ->
                             val bytes = byKind[kind]?.second ?: 0L
@@ -300,7 +292,7 @@ fun CloudOverviewScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
                 kindOrder.forEach { kind ->
                     val (count, bytes) = byKind[kind] ?: (0 to 0L)
@@ -315,25 +307,25 @@ fun CloudOverviewScreen(
                                     else -> onOpenType(kindLabels[kind] ?: kind.label)
                                 }
                             })
-                            .padding(vertical = 11.dp),
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                            Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
                                 .background(tint.first),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(fileKindIcon(kind, null), null, tint = tint.second, modifier = Modifier.size(22.dp))
+                            Icon(fileKindIcon(kind, null), null, tint = tint.second, modifier = Modifier.size(21.dp))
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 kindLabels[kind] ?: kind.label,
-                                fontWeight = FontWeight.SemiBold, fontSize = 18.sp
+                                fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
                             )
-                            Text("$count files · $percent%", color = TcMutedNow, fontSize = 14.sp)
+                            Text("$count files · $percent%", color = TcMutedNow, fontSize = 13.5.sp)
                         }
-                        Text(tcFormatSize(bytes), fontSize = 15.sp)
+                        Text(tcFormatSize(bytes), color = TcMutedNow, fontSize = 14.5.sp)
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
                     }
@@ -346,8 +338,8 @@ fun CloudOverviewScreen(
             localFolders.map { it.id },
             enabled = state.stage == TelegramAuthUiState.Stage.AUTHORIZED
         )
-        WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+        WhiteCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 if (localFolders.isEmpty()) {
                     Text(
                         "No TeleCloud folders yet.",
@@ -367,25 +359,25 @@ fun CloudOverviewScreen(
                         Row(
                             Modifier.fillMaxWidth()
                                 .pressScaleClick(onClick = onOpenCloud)
-                                .padding(vertical = 11.dp),
+                                .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
-                                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                                Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
                                     .background(Color(0xFFE3EEFF)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Default.Folder, null,
                                     tint = Color(0xFF2F6FE0),
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     folder.name, fontWeight = FontWeight.SemiBold,
-                                    fontSize = 18.sp, maxLines = 1
+                                    fontSize = 16.5.sp, maxLines = 1
                                 )
                                 Text(
                                     when {
@@ -393,11 +385,11 @@ fun CloudOverviewScreen(
                                         stats.complete -> "${stats.fileCount} files"
                                         else -> "${stats.fileCount}+ files"
                                     },
-                                    color = TcMutedNow, fontSize = 14.sp
+                                    color = TcMutedNow, fontSize = 13.5.sp
                                 )
                             }
                             if (stats != null) {
-                                Text(tcFormatSize(stats.totalBytes), fontSize = 15.sp)
+                                Text(tcFormatSize(stats.totalBytes), color = TcMutedNow, fontSize = 14.5.sp)
                                 Spacer(Modifier.width(6.dp))
                             }
                             Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
@@ -408,8 +400,8 @@ fun CloudOverviewScreen(
         }
 
         OvSectionLabel("Largest files")
-        WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+        WhiteCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 val largest = files.sortedByDescending { it.size }.take(2)
                 if (largest.isEmpty()) {
                     Text("No cloud files loaded yet.", color = TcMutedNow, modifier = Modifier.padding(8.dp))
@@ -423,11 +415,11 @@ fun CloudOverviewScreen(
                                     onOpenGallery()
                                 } else onOpenSaved()
                             })
-                            .padding(vertical = 11.dp),
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                            Modifier.size(50.dp).clip(RoundedCornerShape(15.dp))
                                 .background(
                                     Brush.linearGradient(
                                         when (kind) {
@@ -451,18 +443,18 @@ fun CloudOverviewScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 file.name, maxLines = 1, fontWeight = FontWeight.SemiBold,
-                                fontSize = 18.sp
+                                fontSize = 16.5.sp
                             )
                             Text(
                                 "${ovKindSingular(kind)} · in Saved Messages",
-                                color = TcMutedNow, fontSize = 14.sp
+                                color = TcMutedNow, fontSize = 13.5.sp
                             )
                         }
-                        Text(tcFormatSize(file.size), fontSize = 15.sp)
+                        Text(tcFormatSize(file.size), color = TcMutedNow, fontSize = 14.5.sp)
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
                     }
@@ -471,8 +463,8 @@ fun CloudOverviewScreen(
         }
 
         OvSectionLabel("Activity")
-        WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
+        WhiteCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Column(Modifier.padding(16.dp)) {
                 // Real activity from Telegram message dates on the
                 // loaded files: last 7 days, and this calendar month
                 // with its real total size, as in the HTML tiles.
@@ -509,26 +501,26 @@ fun CloudOverviewScreen(
 
         OvSectionLabel("Phone vs cloud")
         WhiteCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("Phone storage", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("Phone storage", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
                     Text(
                         "${tcFormatSize((storage.total - storage.used).coerceAtLeast(0L))} free",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold, fontSize = 17.sp
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(13.dp))
                 LinearProgressIndicator(
                     progress = { storage.percent / 100f },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                    color = TcInkNow, trackColor = TcSegmentTrack
+                    color = TcInkNow, trackColor = TcSegmentTrackNow
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "${tcFormatSize(storage.used)} of ${tcFormatSize(storage.total)} used",
-                    color = TcMutedNow, fontSize = 13.sp
+                    color = TcMutedNow, fontSize = 15.5.sp
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(TcGreen))
                     Spacer(Modifier.width(8.dp))
@@ -543,12 +535,12 @@ fun CloudOverviewScreen(
                             else ->
                                 "${autoSyncRow!!.photosBackedUp} photos backed up from this phone"
                         },
-                        color = TcMutedNow, fontSize = 13.sp
+                        color = TcMutedNow, fontSize = 15.5.sp
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(17.dp))
                 Box(
-                    Modifier.fillMaxWidth().height(56.dp).clip(CircleShape).background(TcSelectedNow)
+                    Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(TcSelectedNow)
                         .pressScaleClick(onClick = {
                             if (!backupPreparing) {
                                 backupPreparing = true
@@ -586,7 +578,7 @@ fun CloudOverviewScreen(
                     Spacer(Modifier.height(14.dp))
                     LinearProgressIndicator(
                         Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                        color = TcInkNow, trackColor = TcSegmentTrack
+                        color = TcInkNow, trackColor = TcSegmentTrackNow
                     )
                     Spacer(Modifier.height(6.dp))
                     Text("Preparing\u2026", color = TcMutedNow, fontSize = 13.sp)
@@ -679,15 +671,15 @@ fun CloudRootScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack, size = 40)
+            BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack, size = 38)
             Spacer(Modifier.weight(1f))
-            BlackCircleButton(Icons.Default.Search, "Search cloud", onSearch, size = 40)
-            BlackCircleButton(Icons.Default.Image, "Cloud gallery", onGallery, size = 40)
-            BlackCircleButton(Icons.Default.MusicNote, "Cloud music", onMusic, size = 40)
+            BlackCircleButton(Icons.Default.Search, "Search cloud", onSearch, size = 38)
+            BlackCircleButton(Icons.Default.Image, "Cloud gallery", onGallery, size = 38)
+            BlackCircleButton(Icons.Default.MusicNote, "Cloud music", onMusic, size = 38)
             Box {
                 BlackCircleButton(
                     Icons.Default.Sort, "Sort cloud folders",
-                    { sortOpen = true }, size = 40
+                    { sortOpen = true }, size = 38
                 )
                 DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
                     DropdownMenuItem(
@@ -723,12 +715,12 @@ fun CloudRootScreen(
                         Toast.LENGTH_SHORT
                     ).show()
                 },
-                size = 40
+                size = 38
             )
             Box {
                 BlackCircleButton(
                     Icons.Default.MoreVert, "More cloud options",
-                    { moreOpen = true }, size = 40
+                    { moreOpen = true }, size = 38
                 )
                 DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                     DropdownMenuItem(
@@ -766,7 +758,7 @@ fun CloudRootScreen(
                 Modifier.size(10.dp).clip(CircleShape)
                     .background(if (telegramConnected) TcGreen else TcMutedNow)
             )
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 if (telegramConnected) "Connected · TeleCloud account"
                 else "Not connected",
@@ -804,7 +796,7 @@ fun CloudRootScreen(
             Box(
                 Modifier.weight(1f).height(52.dp).clip(CircleShape)
                     .background(TcCardNow)
-                    .border(1.5.dp, Color(0xFFD5DDE6), CircleShape)
+                    .border(1.5.dp, if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f) else Color(0xFFD5DDE6), CircleShape)
                     .pressScaleClick(onClick = { showCreate = true }),
                 contentAlignment = Alignment.Center
             ) {
@@ -834,17 +826,19 @@ fun CloudRootScreen(
             }
         } else {
             Row(
-                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 11.dp),
+                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Folders", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "${rootFolders.size}", color = TcMutedNow, fontSize = 16.sp,
+                    "${rootFolders.size}", color = TcFaintNow, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "Overview", color = TcMutedNow, fontSize = 16.sp,
+                    "Overview", color = TcMutedNow, fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.pressScaleClick(onClick = onOverview)
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
@@ -878,19 +872,20 @@ fun CloudRootScreen(
                             onClick = { onOpenFolder(folder) }
                         ) {
                             Row(
-                                Modifier.fillMaxWidth().padding(14.dp),
+                                Modifier.fillMaxWidth().padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.Folder, null,
-                                    tint = Color(folder.colorArgb),
-                                    modifier = Modifier.size(40.dp)
+                                    tint = folderDisplayColor(folder.colorArgb),
+                                    modifier = Modifier.size(44.dp)
                                 )
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(13.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        folder.name, maxLines = 1,
-                                        fontWeight = FontWeight.Bold, fontSize = 17.sp
+                                        folder.name, maxLines = 2,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                                        lineHeight = 20.sp
                                     )
                                     Text(
                                         cloudFolderCountLabel(
@@ -910,28 +905,28 @@ fun CloudRootScreen(
 
             OvSectionLabel("Saved Messages")
             WhiteCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(horizontal = 17.dp, vertical = 6.dp)) {
                     Row(
                         Modifier.fillMaxWidth()
                             .pressScaleClick(onClick = onOpenSaved)
-                            .padding(vertical = 11.dp),
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
+                            Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
                                 .background(Color(0xFFE3EEFF)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Send, null, tint = Color(0xFF2F6FE0),
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(13.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "Saved Messages", fontWeight = FontWeight.SemiBold,
-                                fontSize = 17.sp
+                                fontSize = 16.5.sp
                             )
                             Text(
                                 when {
@@ -940,7 +935,7 @@ fun CloudRootScreen(
                                     savedTotalLoading -> "Syncing\u2026"
                                     else -> "${state.cloudFiles.size} files loaded"
                                 },
-                                color = TcMutedNow, fontSize = 14.sp
+                                color = TcMutedNow, fontSize = 13.5.sp
                             )
                         }
                         Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
@@ -949,28 +944,28 @@ fun CloudRootScreen(
                     Row(
                         Modifier.fillMaxWidth()
                             .pressScaleClick(onClick = { autoSyncSheet = true })
-                            .padding(vertical = 11.dp),
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(48.dp).clip(RoundedCornerShape(15.dp))
+                            Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
                                 .background(Color(0xFFE2F4EA)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Sync, null, tint = Color(0xFF0D7A4B),
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(13.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "Photo auto-sync", fontWeight = FontWeight.SemiBold,
-                                fontSize = 17.sp
+                                fontSize = 16.5.sp
                             )
                             Text(
                                 photoAutoSyncLabel(autoSyncRow, telegramConnected),
-                                color = TcMutedNow, fontSize = 14.sp
+                                color = TcMutedNow, fontSize = 13.5.sp
                             )
                         }
                         Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
@@ -1124,18 +1119,18 @@ private fun CloudRootFolderCard(
     onOpen: () -> Unit
 ) {
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).background(TcCardNow)
+        modifier.tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
             .pressScaleClick(onClick = onOpen)
             .padding(15.dp)
     ) {
         Icon(
-            Icons.Default.Folder, null, tint = Color(folder.colorArgb),
+            Icons.Default.Folder, null, tint = folderDisplayColor(folder.colorArgb),
             modifier = Modifier.size(44.dp)
         )
         Spacer(Modifier.height(18.dp))
         Text(
-            folder.name, fontWeight = FontWeight.Bold, fontSize = 17.sp,
-            maxLines = 1
+            folder.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+            maxLines = 2, lineHeight = 20.sp
         )
         Text(
             cloudFolderCountLabel(stats, telegramConnected),
@@ -1758,6 +1753,14 @@ internal fun rememberFolderStats(
     return stats
 }
 
+/** Stored folder colour, with the near-black default shown as ink in
+ *  dark theme so it stays visible on a dark card. Storage unchanged. */
+@Composable
+internal fun folderDisplayColor(colorArgb: Long): Color =
+    if (LocalTcDarkTheme.current && colorArgb == TeleCloudFolderPalette[0]) {
+        TcInkNow
+    } else Color(colorArgb)
+
 @Composable
 private fun StructureTile(
     label: String, value: String, modifier: Modifier = Modifier,
@@ -1769,7 +1772,7 @@ private fun StructureTile(
             .then(if (onClick != null) Modifier.pressScaleClick(onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        Text(value, color = TcInkNow, fontWeight = FontWeight.Bold, fontSize = 21.sp)
+        Text(value, color = TcInkNow, fontWeight = FontWeight.Normal, fontSize = 21.sp)
         Text(label, color = TcMutedNow, fontSize = 13.5.sp)
     }
 }
@@ -1778,8 +1781,8 @@ private fun StructureTile(
 @Composable
 private fun OvCardTitle(text: String) {
     Text(
-        text, color = TcMutedNow, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 12.dp)
+        text, color = TcMutedNow, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold,
+        modifier = Modifier.padding(bottom = 11.dp)
     )
 }
 
@@ -1788,7 +1791,7 @@ private fun OvCardTitle(text: String) {
 private fun OvSectionLabel(text: String) {
     Text(
         text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(start = 2.dp, top = 18.dp, bottom = 11.dp)
+        modifier = Modifier.padding(start = 2.dp, top = 18.dp, bottom = 10.dp)
     )
 }
 
@@ -1868,7 +1871,7 @@ fun CloudGalleryScreen(
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -1887,18 +1890,17 @@ fun CloudGalleryScreen(
                 modifier = Modifier.graphicsLayer { rotationZ = galleryRefreshRotation }
             )
         }
-        // Natural-width chips, left aligned, as in the HTML gallery.
+        // Equal chips, as in the HTML gallery final cascade
+        // (.cgchips .chip flex 1, height 40, gap 8).
         // Month labels come from real Telegram message dates; files
         // with no date group last under an honest label.
-        Row(
-            Modifier.padding(top = 4.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            listOf("All", "Photos", "Videos").forEach { label ->
-                PillChip(label, filter == label) { filter = label }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
+        TcEqualPillGroup(
+            labels = listOf("All", "Photos", "Videos"),
+            selectedIndex = listOf("All", "Photos", "Videos").indexOf(filter),
+            onSelect = { filter = listOf("All", "Photos", "Videos")[it] },
+            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+            height = 40.dp, gap = 8.dp, fontSizeSp = 14.5f
+        )
         when {
             state.cloudLoading && media.isEmpty() -> CloudSkeletonRows()
             media.isEmpty() -> EmptyState(
@@ -2208,25 +2210,26 @@ fun CloudSearchScreen(
             )
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                 items(folderResults, key = { "folder-${it.id}" }) { folder ->
-                    WhiteCard(Modifier.fillMaxWidth(), onClick = { onOpenFolder(folder) }) {
+                    WhiteCard(Modifier.fillMaxWidth(), onClick = { onOpenFolder(folder) }, radius = 20.dp) {
                         Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 Icons.Default.Folder, null,
-                                tint = Color(folder.colorArgb),
-                                modifier = Modifier.size(34.dp)
+                                tint = folderDisplayColor(folder.colorArgb),
+                                modifier = Modifier.size(42.dp)
                             )
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(13.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     folder.name, maxLines = 1,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
                                 )
                                 Text(
                                     "Cloud folder", color = TcMutedNow,
-                                    fontSize = 12.sp
+                                    fontSize = 13.5.sp
                                 )
                             }
                             Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
@@ -2236,23 +2239,25 @@ fun CloudSearchScreen(
                 items(results, key = { it.messageId }) { file ->
                     WhiteCard(
                         Modifier.fillMaxWidth(),
-                        onClick = { onDownload(file.fileId) }
+                        onClick = { onDownload(file.fileId) },
+                        radius = 20.dp
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(12.dp),
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FileTypeBadge(file.name, false)
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(13.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     file.name, maxLines = 1,
-                                    fontWeight = FontWeight.Medium, fontSize = 16.5.sp
+                                    fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
                                 )
                                 Text(
                                     "${ovKindSingular(cloudKind(file))} · " +
                                         tcFormatSize(file.size),
-                                    color = TcMutedNow, fontSize = 13.sp
+                                    color = TcMutedNow, fontSize = 13.5.sp
                                 )
                             }
                             Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)

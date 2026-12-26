@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -360,7 +361,7 @@ internal fun abRepeatLabel(state: PlayerSettingsState): String {
     return when {
         a == null -> "A-B repeat: set A"
         b == null -> "A-B repeat: set B"
-        else -> "A-B repeat: ${tcFormatPlayerTime(a)} - ${tcFormatPlayerTime(b)}"
+        else -> "A-B repeat: ${tcFormatPlayerTime(a)} \u2013 ${tcFormatPlayerTime(b)}"
     }
 }
 
@@ -501,7 +502,7 @@ private fun PlaybackSpeedContent(
                 colors = colors,
                 modifier = Modifier.weight(1f),
                 horizontalPadding = 2.dp,
-                fontSize = 12.5.sp,
+                fontSize = 13.5.sp,
                 onClick = { onStateChange(state.copy(speed = option)) }
             )
         }
@@ -550,6 +551,7 @@ private fun PlaybackSpeedContent(
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .padding(top = 10.dp)
+            .heightIn(min = 44.dp)
             .clickable {
                 onStateChange(state.copy(speed = 1f, pitch = 1f, speedForEveryFile = false))
             }

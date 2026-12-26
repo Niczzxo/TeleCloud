@@ -241,7 +241,8 @@ fun MediaThumb(item: MediaItem, modifier: Modifier = Modifier, corner: Int = 14,
                 // UI file .vbadge (HTML:324): left/bottom 7, bg
                 // rgba(10,14,20,.72), padding 2x9, font 12.5, duration.
                 Modifier.align(Alignment.BottomStart).padding(7.dp)
-                    .clip(CircleShape).background(Color(0xFF0A0E14).copy(alpha = 0.72f))
+                    .clip(CircleShape).background(Color(0xFF0A0E14).copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
                     .padding(horizontal = 9.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -532,7 +533,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 HandHeading("Gallery", size = 27)
                 Text(
@@ -613,7 +614,7 @@ fun GalleryScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 sources.forEach { label ->
                     val selected = source == label
@@ -622,14 +623,14 @@ fun GalleryScreen(onBack: () -> Unit) {
                         tween(200, easing = TcEase), label = "srcBg"
                     )
                     Box(
-                        Modifier.clip(CircleShape).background(bg)
+                        Modifier.width(132.dp).height(40.dp).clip(CircleShape).background(bg)
                             .border(
                                 1.dp,
                                 if (selected) Color.Transparent else Color.White.copy(alpha = 0.85f),
                                 CircleShape
                             )
                             .pressScaleClick(onClick = { source = label })
-                            .padding(horizontal = 15.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -834,11 +835,11 @@ fun GalleryScreen(onBack: () -> Unit) {
                         sections.forEach { (label, sectionItems) ->
                             item(key = "section-$label") {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 18.dp, bottom = 10.dp),
+                                    Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 15.dp, bottom = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        label, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                                        label, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = (-0.18).sp,
                                         color = TcInkNow, modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = {
@@ -1207,11 +1208,11 @@ fun PeopleScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SkyCircleButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 HandHeading("People", size = 27)
                 Text(
@@ -1238,10 +1239,10 @@ fun PeopleScreen(onBack: () -> Unit) {
         ) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).padding(bottom = 14.dp),
                 singleLine = true, placeholder = { Text("Search people") },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = TcMutedNow) },
-                shape = RoundedCornerShape(28.dp),
+                shape = CircleShape,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = TcCardNow,
                     unfocusedContainerColor = TcCardNow,
@@ -1308,7 +1309,7 @@ fun PeopleScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Text(it, color = Color(0xFFB3261E), fontSize = 13.sp)
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
                 if (people.isEmpty()) {
                     EmptyState(
                         Icons.Default.People, "No people found",
@@ -1328,8 +1329,8 @@ fun PeopleScreen(onBack: () -> Unit) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         state = peopleGridState,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(people, key = { it.group.key }) { entry ->
@@ -1341,18 +1342,18 @@ fun PeopleScreen(onBack: () -> Unit) {
                             ) {
                                 MediaThumb(
                                     entry.cover.item,
-                                    Modifier.size(width = 96.dp, height = 110.dp),
+                                    Modifier.size(width = 86.dp, height = 99.dp),
                                     oval = true
                                 )
-                                Spacer(Modifier.height(9.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Text(
-                                    entry.name, fontWeight = FontWeight.Normal,
-                                    fontSize = 18.sp, color = TcInkNow, maxLines = 1
+                                    entry.name, fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.5.sp, color = TcInkNow, maxLines = 1
                                 )
                                 Text(
                                     if (entry.photos.size == 1) "1 photo"
                                     else "${entry.photos.size} photos",
-                                    color = TcMutedNow, fontSize = 14.5.sp
+                                    color = TcMutedNow, fontSize = 13.5.sp, fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -1371,9 +1372,15 @@ private fun SkyCircleButton(
     onClick: () -> Unit
 ) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(42.dp).clip(CircleShape)
             .background(
-                Brush.linearGradient(listOf(Color(0xFF3DB2F2), Color(0xFF2F9BE8)))
+                Brush.linearGradient(
+                    if (LocalTcDarkTheme.current) {
+                        listOf(Color(0xFF3DB2F2), Color(0xFF2F9BE8))
+                    } else {
+                        listOf(Color(0xFF1F8FE0), Color(0xFF1473C4))
+                    }
+                )
             )
             .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
             .pressScaleClick(onClick = onClick),
@@ -1388,8 +1395,8 @@ private fun WhiteCircleButton(
     onClick: () -> Unit
 ) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.92f))
+        Modifier.size(42.dp).clip(CircleShape)
+            .background(if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.92f) else Color(0xFFFCFEFB))
             .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
             .pressScaleClick(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -1439,17 +1446,27 @@ private fun PersonDetail(
     }
 
     Column(Modifier.fillMaxSize().padding(bottom = tcScreenBottomPadding())) {
-        // Pale gradient detail header with oval cover, like the UI file:
-        // #d7e3ef to #e6edf4, ink name, muted count, white circle buttons.
+        // Teal detail header with oval cover, like the UI file final
+        // override: linear 160deg #0f766e to #14b8a6, white name,
+        // white.88 count; dark mode keeps its dark gradient.
         Column(
             Modifier.fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFFD7E3EF), Color(0xFFE6EDF4))
-                    )
+                    if (LocalTcDarkTheme.current) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF344256).copy(alpha = 0.72f),
+                                Color(0xFF182130).copy(alpha = 0.55f)
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            listOf(Color(0xFF0F766E), Color(0xFF14B8A6))
+                        )
+                    }
                 )
                 .statusBarsPadding()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
                 .padding(top = 16.dp, bottom = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1459,12 +1476,14 @@ private fun PersonDetail(
                 WhiteCircleButton(Icons.Default.MoreVert, "Person options", { sheet = "more" })
             }
             Spacer(Modifier.height(6.dp))
-            MediaThumb(cover.item, Modifier.size(width = 118.dp, height = 136.dp), oval = true)
+            Box(Modifier.border(3.dp, Color.White.copy(alpha = 0.65f), TcOvalShape)) {
+                MediaThumb(cover.item, Modifier.size(width = 104.dp, height = 120.dp), oval = true)
+            }
             Spacer(Modifier.height(14.dp))
-            Text(name, color = TcInk, fontSize = 29.sp, fontWeight = FontWeight.Normal)
+            Text(name, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.52).sp)
             Text(
                 if (photos.size == 1) "1 photo with a face" else "${photos.size} photos with faces",
-                color = Color(0xFF5B6672), fontSize = 16.5.sp,
+                color = Color.White.copy(alpha = 0.88f), fontSize = 16.5.sp,
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
@@ -1574,22 +1593,22 @@ private fun PersonDetail(
                                         mergeSelection - other.group.key
                                     } else mergeSelection + other.group.key
                                 })
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 2.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             MediaThumb(
                                 other.cover.item,
                                 Modifier.size(width = 46.dp, height = 52.dp), oval = true
                             )
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(15.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     other.name, fontWeight = FontWeight.SemiBold,
-                                    fontSize = 16.sp, color = TcInkNow
+                                    fontSize = 17.sp, color = TcInkNow
                                 )
                                 Text(
                                     if (other.photos.size == 1) "1 photo" else "${other.photos.size} photos",
-                                    color = TcMutedNow, fontSize = 13.sp
+                                    color = TcMutedNow, fontSize = 14.sp
                                 )
                             }
                             Box(
@@ -1620,7 +1639,7 @@ private fun PersonDetail(
                         if (ids.isNotEmpty()) onMerge(ids)
                     },
                     enabled = mergeSelection.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = TcSelectedNow, disabledContainerColor = TcSegmentTrackNow
@@ -1720,11 +1739,17 @@ private fun PersonActionRow(
             .padding(horizontal = 2.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            icon, null,
-            tint = if (danger) Color(0xFFD64545) else TcInkNow,
-            modifier = Modifier.size(24.dp)
-        )
+        Box(
+            Modifier.size(42.dp).clip(RoundedCornerShape(15.dp))
+                .background(TcPaleNow),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon, null,
+                tint = if (danger) Color(0xFFD64545) else TcInkNow,
+                modifier = Modifier.size(21.dp)
+            )
+        }
         Spacer(Modifier.width(15.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -1760,52 +1785,94 @@ private fun FaceGroupingSettingsScreen(
         Modifier.fillMaxSize().verticalScroll(faceScrollState)
             .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             WhiteCircleButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             HandHeading("Face Grouping", size = 27)
         }
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp))
                 .background(
-                    if (LocalTcDarkTheme.current) TcPaleNow else Color(0xFFE3EEFB)
+                    if (LocalTcDarkTheme.current) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF263E66).copy(alpha = 0.9f),
+                                Color(0xFF14223A).copy(alpha = 0.92f)
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            listOf(Color(0xFFE8F1FD), Color(0xFFDBE9FB))
+                        )
+                    }
                 )
-                .padding(horizontal = 20.dp, vertical = 19.dp)
+                .border(
+                    1.dp,
+                    if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f)
+                    else Color(0xFF5A8DFF).copy(alpha = 0.16f),
+                    RoundedCornerShape(23.dp)
+                )
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Face detection", fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                    "Face detection", fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
                     color = TcInkNow, modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = detectionOn, onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(checkedTrackColor = TcBlue)
+                Spacer(Modifier.width(14.dp))
+                val faceKnobLeft by animateFloatAsState(
+                    if (detectionOn) 23f else 3f,
+                    tween(300, easing = TcSpringEasing), label = "faceSwitchKnob"
                 )
+                Box(
+                    Modifier.size(width = 50.dp, height = 30.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (detectionOn) {
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF7AA7FF), Color(0xFF5A8DFF))
+                                )
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF94A3B6).copy(alpha = 0.6f),
+                                        Color(0xFF94A3B6).copy(alpha = 0.6f)
+                                    )
+                                )
+                            }
+                        )
+                        .clickable { onToggle(!detectionOn) }
+                ) {
+                    Box(
+                        Modifier.offset(x = faceKnobLeft.dp, y = 3.dp)
+                            .size(24.dp).clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
             }
             Text(
                 "Faces are detected and grouped on this device only. Face data " +
                     "never leaves your phone and is not uploaded to Telegram.",
-                color = if (LocalTcDarkTheme.current) TcMutedNow else Color(0xFF47617E),
-                fontSize = 16.sp, lineHeight = 22.5.sp,
+                color = if (LocalTcDarkTheme.current) Color(0xFFC7D3E2) else Color(0xFF47617E),
+                fontSize = 14.5.sp, lineHeight = 20.6.sp,
                 modifier = Modifier.padding(top = 6.dp)
             )
         }
-        Spacer(Modifier.height(22.dp))
-        Text("Indexing status", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TcInkNow)
+        Spacer(Modifier.height(18.dp))
+        Text("Indexing status", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow, modifier = Modifier.padding(horizontal = 2.dp))
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().tcGlass(22).padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().tcGlass(26).padding(horizontal = 17.dp, vertical = 6.dp)) {
+            Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(TcSegmentTrackNow),
+                    Modifier.size(42.dp).clip(CircleShape).background(TcPaleNow),
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Default.Face, null, tint = TcInkNow, modifier = Modifier.size(24.dp)) }
-                Spacer(Modifier.width(14.dp))
+                ) { Icon(Icons.Default.Face, null, tint = TcInkNow, modifier = Modifier.size(21.dp)) }
+                Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (scanned == 0) "No scan has run yet"
                         else "$peopleCount people found",
-                        fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = TcInkNow
+                        fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp, color = TcInkNow
                     )
                     Text(
                         if (scanned == 0) "Rebuild the index to look for faces on this device."
@@ -1818,7 +1885,7 @@ private fun FaceGroupingSettingsScreen(
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = onRescan,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = TcSelectedNow)
         ) { Text("Rescan photos", color = TcSelectedFgNow, fontWeight = FontWeight.SemiBold) }
@@ -1827,18 +1894,31 @@ private fun FaceGroupingSettingsScreen(
             onClick = { confirmClear = true },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = CircleShape,
-            border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFB3261E))
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (LocalTcDarkTheme.current) {
+                    Color.White.copy(alpha = 0.08f)
+                } else {
+                    Color.White.copy(alpha = 0.6f)
+                }
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+                1.5.dp, Color(0xFFD64545).copy(alpha = 0.42f)
+            )
         ) {
-            Text("Clear face scan results", color = Color(0xFFB3261E), fontWeight = FontWeight.SemiBold)
+            Text(
+                "Clear face scan results",
+                color = if (LocalTcDarkTheme.current) Color(0xFFFFA3A3) else Color(0xFFD64545),
+                fontSize = 16.sp, fontWeight = FontWeight.Bold
+            )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.Top) {
-            Icon(Icons.Default.Lock, null, tint = TcMutedNow, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(9.dp))
+            Icon(Icons.Default.Lock, null, tint = TcMutedNow, modifier = Modifier.size(18.dp).padding(top = 3.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 "Face data never leaves this device. It is not uploaded to Telegram " +
                     "and not stored on any server.",
-                color = TcMutedNow, fontSize = 13.sp, lineHeight = 19.sp
+                color = TcMutedNow, fontSize = 16.sp, lineHeight = 22.7.sp
             )
         }
     }
@@ -1874,13 +1954,13 @@ fun StarredScreen(onBack: () -> Unit) {
             }.filter { it.isNotBlank() }
         } catch (_: Exception) { emptyList() }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(bottom = tcScreenBottomPadding())) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column {
-                HandHeading("Starred", size = 28)
-                Text("Your starred cloud folders", color = TcMutedNow, fontSize = 13.sp)
+                HandHeading("Starred", size = 27)
+                Text("Your starred cloud folders", color = TcMutedNow, fontSize = 13.5.sp)
             }
         }
         if (starredFolders.isEmpty()) {

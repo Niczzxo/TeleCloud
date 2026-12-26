@@ -30,6 +30,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -78,7 +79,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
@@ -90,6 +93,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -221,6 +225,13 @@ private data class MediaViewerState(
 // cubic-bezier(.34,1.45,.4,1). Final HTML overrides: .screen.active
 // .34s var(--ease), .rise fadeup .5s var(--ease).
 private val TcScreenEase = CubicBezierEasing(0.32f, 0.72f, 0.24f, 1f)
+
+// UI file final sheet/dialog surface: rgba(252,254,251,.97) light,
+// rgba(24,33,48,.97) dark (near-opaque, no washed-out bleed).
+private val TcSheetExactNow: Color
+    @Composable get() = if (LocalTcDarkTheme.current) {
+        Color(0xFF182130).copy(alpha = 0.97f)
+    } else Color(0xFFFCFEFB).copy(alpha = 0.97f)
 private val TcSpringEase = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)
 private val TcNavEase = CubicBezierEasing(0.32f, 0.9f, 0.26f, 1.05f)
 // CSS ease-in-out (upload gulp/cough/pop keyframes).
@@ -245,13 +256,13 @@ private fun otpBack(s: Float) = Easing { t ->
 /** UI-file .rise (final override): fadeup .5s var(--ease), 14dp,
  *  staggered by [delayMs] (d1..d5 = 60..300ms). Static when off. */
 @Composable
-private fun Modifier.riseIn(delayMs: Int = 0): Modifier {
+private fun Modifier.riseIn(delayMs: Int = 0, durationMs: Int = 500): Modifier {
     val enabled = LocalTcAnimationsEnabled.current
     val progress = remember { Animatable(if (enabled) 0f else 1f) }
     LaunchedEffect(enabled) {
         if (enabled) {
             delay(delayMs.toLong())
-            progress.animateTo(1f, tween(500, easing = TcEase))
+            progress.animateTo(1f, tween(durationMs, easing = TcEase))
         } else progress.snapTo(1f)
     }
     return this.graphicsLayer {
@@ -1172,10 +1183,20 @@ private fun TeleCloudApp() {
                             transitionSpec = {
                                 // UI file: screen-in .34s slide 34px + fade,
                                 // from-left when moving to an earlier tab.
+                                // Direction follows the TAB_OF
+                                // section of each screen, so
+                                // Settings/Library (home) and
+                                // Overview/CloudSearch (telegram)
+                                // slide with their own tab.
                                 fun order(r: String): Int = when {
-                                    r == "Home" -> 0
+                                    r == "Home" || r == "Settings" ||
+                                        r == "VaultSettings" ||
+                                        r.startsWith("Library:") -> 0
                                     r == "Files" -> 1
-                                    r == "Telegram" -> 2
+                                    r == "Telegram" || r == "Overview" ||
+                                        r == "CloudGallery" ||
+                                        r == "CloudSearch" ||
+                                        r == "CloudRoot" -> 2
                                     r == "Search" -> 3
                                     r == "Tools" -> 4
                                     else -> 5
@@ -1410,11 +1431,11 @@ private fun TeleCloudApp() {
                             else -> when (Tab.valueOf(currentRoute)) {
                                     Tab.Home -> Box(
                                         Modifier.fillMaxSize().then(
-                                            if (!homeEntered) Modifier.riseIn(0) else Modifier
+                                            if (!homeEntered) Modifier.riseIn(0, durationMs = 520) else Modifier
                                         )
                                     ) {
                                         LaunchedEffect(Unit) {
-                                            delay(1300)
+                                            delay(1250)
                                             homeEntered = true
                                         }
                                         CloudFoldersScreen(
@@ -1703,7 +1724,7 @@ private fun TeleCloudApp() {
                 ) {
                     Column(
                         Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         if (musicController.current != null) {
                             MiniPlayer(
@@ -1724,8 +1745,10 @@ private fun TeleCloudApp() {
                         // clears the overlay via selectTab.
                         val navSelectedTab = when {
                             overviewOpen || cloudGalleryOpen ||
-                                cloudSearchOpen -> Tab.Telegram
-                            libraryPage != null || settingsOpen -> Tab.Home
+                                cloudSearchOpen || cloudRootOpen ->
+                                Tab.Telegram
+                            libraryPage != null || settingsOpen ||
+                                vaultSettingsOpen -> Tab.Home
                             else -> selected
                         }
                         TcFloatingBottomNav(
@@ -1855,7 +1878,7 @@ private fun TcResponsibilityDialog(onDismiss: () -> Unit) {
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(27.dp)).background(TcSheetNow)
+                    .clip(RoundedCornerShape(27.dp)).background(TcSheetExactNow)
                     .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(27.dp))
                     .padding(21.dp)
             ) {
@@ -1920,7 +1943,9 @@ private fun OriginalQualityBadge(originalQuality: Boolean) {
             .background(
                 if (originalQuality) {
                     Color(0xFF1F9D55).copy(alpha = if (dark) 0.25f else 0.14f)
-                } else TcMutedNow.copy(alpha = 0.14f)
+                } else if (dark) {
+                    Color.White.copy(alpha = 0.12f)
+                } else Color(0xFF5B6672).copy(alpha = 0.14f)
             )
             .padding(horizontal = 12.dp, vertical = 5.dp)
     ) {
@@ -1930,7 +1955,7 @@ private fun OriginalQualityBadge(originalQuality: Boolean) {
                 null,
                 tint = if (originalQuality) {
                     if (dark) Color(0xFF7FE3AE) else Color(0xFF0D7A4B)
-                } else TcMutedNow,
+                } else if (dark) Color(0xFFC6D3E4) else Color(0xFF5B6672),
                 modifier = Modifier.size(15.dp)
             )
             Spacer(Modifier.width(6.dp))
@@ -1939,8 +1964,8 @@ private fun OriginalQualityBadge(originalQuality: Boolean) {
                 else "Compressed to save space",
                 color = if (originalQuality) {
                     if (dark) Color(0xFF7FE3AE) else Color(0xFF0D7A4B)
-                } else TcMutedNow,
-                fontSize = 13.sp, fontWeight = FontWeight.Bold
+                } else if (dark) Color(0xFFC6D3E4) else Color(0xFF5B6672),
+                fontSize = 13.5.sp, fontWeight = FontWeight.Bold
             )
         }
     }
@@ -1950,7 +1975,7 @@ private fun OriginalQualityBadge(originalQuality: Boolean) {
 @Composable
 private fun TcSheetGrab() {
     Box(
-        Modifier.padding(top = 12.dp, bottom = 16.dp)
+        Modifier.padding(bottom = 16.dp)
             .width(46.dp).height(5.dp).clip(CircleShape)
             .background(Color(0xFFD3DCE5))
     )
@@ -2016,7 +2041,7 @@ private fun TcBottomSheet(
                                 topStart = topRadius, topEnd = topRadius
                             )
                         )
-                        .background(TcSheetNow)
+                        .background(TcSheetExactNow)
                 ) { content() }
             }
         }
@@ -2096,7 +2121,7 @@ private fun DeviceFileActionsSheet(
             Box(Modifier.align(Alignment.CenterHorizontally)) {
                 TcSheetGrab()
             }
-            Text(name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
+            Text(name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow, modifier = Modifier.padding(bottom = 8.dp))
             Text(
                 if (isFolder) "Folder"
                 else fileKindOf(name, false).label + " · " + tcFormatSize(document.length()),
@@ -2165,7 +2190,7 @@ private fun DeviceFileActionsSheet(
             TcWindowBackdropBlur()
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(27.dp)).background(TcSheetNow)
+                    .clip(RoundedCornerShape(27.dp)).background(TcSheetExactNow)
                     .padding(21.dp)
             ) {
                 Text("Rename", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
@@ -2297,7 +2322,7 @@ private fun CloudFileActionsSheet(
             Box(Modifier.align(Alignment.CenterHorizontally)) {
                 TcSheetGrab()
             }
-            Text(file.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
+            Text(file.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow, modifier = Modifier.padding(bottom = 8.dp))
             Text(
                 fileKindOf(file.name, false).label + " · " + tcFormatSize(file.size),
                 fontSize = 15.5.sp, color = TcMutedNow,
@@ -2389,7 +2414,7 @@ private fun UploadPickSheet(
             Box(Modifier.align(Alignment.CenterHorizontally)) {
                 TcSheetGrab()
             }
-            Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow, modifier = Modifier.padding(bottom = 8.dp))
             Text(
                 "Tap files to select", fontSize = 15.5.sp, color = TcMutedNow,
                 modifier = Modifier.padding(bottom = 14.dp)
@@ -2399,13 +2424,16 @@ private fun UploadPickSheet(
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (selected.size == files.size) "Clear all" else "Select all",
-                    color = TcMutedNow, fontSize = 15.sp,
+                    color = if (isSystemInDarkTheme()) {
+                        Color(0xFFC6D3E4)
+                    } else TcMutedNow,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable {
                         selected = if (selected.size == files.size) {
                             emptySet()
                         } else files.indices.toSet()
-                    }.padding(horizontal = 6.dp, vertical = 6.dp)
+                    }.padding(horizontal = 2.dp, vertical = 6.dp)
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -2443,8 +2471,11 @@ private fun UploadPickSheet(
                                 if (isSelected) TcSelectedNow else Color.Transparent
                             )
                             .border(
-                                1.5.dp,
-                                if (isSelected) TcSelectedNow else TcFaintNow,
+                                2.dp,
+                                if (isSelected) TcSelectedNow
+                                else if (isSystemInDarkTheme()) {
+                                    Color.White.copy(alpha = 0.45f)
+                                } else Color(0xFF12171B).copy(alpha = 0.28f),
                                 CircleShape
                             ),
                         contentAlignment = Alignment.Center
@@ -2464,35 +2495,45 @@ private fun UploadPickSheet(
             }
             Spacer(Modifier.height(14.dp))
             Box(
-                Modifier.fillMaxWidth().height(52.dp).clip(CircleShape)
+                Modifier.fillMaxWidth().height(52.dp)
+                    .alpha(if (selected.isEmpty()) 0.45f else 1f)
+                    .clip(CircleShape)
                     .background(
-                        if (selected.isEmpty()) {
-                            TcSelectedNow.copy(alpha = 0.45f)
-                        } else TcSelectedNow
+                        if (selected.isEmpty()) Color(0xFFCCD4DE)
+                        else TcSelectedNow
                     )
                     .then(
                         if (selected.isEmpty()) Modifier
-                        else Modifier.pressScaleClick(onClick = {
-                            onUpload(files.filterIndexed { index, _ ->
-                                index in selected
-                            })
-                        })
+                        else Modifier.pressScaleClick(
+                            pressedScale = 0.965f,
+                            onClick = {
+                                onUpload(files.filterIndexed { index, _ ->
+                                    index in selected
+                                })
+                            }
+                        )
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        Icons.Default.CloudUpload, null, tint = TcSelectedFgNow,
-                        modifier = Modifier.size(19.dp)
+                        Icons.Default.CloudUpload, null,
+                        tint = if (selected.isEmpty()) {
+                            Color(0xFF7C8794)
+                        } else TcSelectedFgNow,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         when {
                             selected.isEmpty() -> "Select a file"
                             selected.size == 1 -> "Upload 1 file"
                             else -> "Upload ${selected.size} files"
                         },
-                        color = TcSelectedFgNow, fontSize = 16.5.sp,
+                        color = if (selected.isEmpty()) {
+                            Color(0xFF7C8794)
+                        } else TcSelectedFgNow,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -2659,15 +2700,19 @@ private fun LocalFilesScreen(
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 112.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(
+                top = 18.dp,
+                bottom = if (folderStack.size > 1) 12.dp else 16.dp
+            ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (folderStack.size > 1) {
                 BlackCircleButton(
-                    Icons.Default.ArrowBack, "Back",
-                    { onNavigate(folderStack.size - 2) }, size = 40
+                    Icons.Default.ChevronLeft, "Back",
+                    { onNavigate(folderStack.size - 2) },
+                    size = 40, iconSize = 21
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(9.dp))
             }
             HandHeading(
                 if (folderStack.size > 1) current?.name ?: "Folder"
@@ -2682,16 +2727,19 @@ private fun LocalFilesScreen(
                     searching = !searching
                     if (!searching) query = ""
                 },
-                size = 40
+                size = 40, iconSize = 21
             )
-            Spacer(Modifier.width(10.dp))
-            BlackCircleButton(Icons.Default.Sort, "Sort", { showSortSheet = true }, size = 40)
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(9.dp))
+            BlackCircleButton(
+                Icons.Default.Sort, "Sort", { showSortSheet = true },
+                size = 40, iconSize = 21
+            )
+            Spacer(Modifier.width(9.dp))
             BlackCircleButton(
                 if (gridView) Icons.Default.ViewList else Icons.Default.GridView,
                 if (gridView) "List view" else "Grid view",
                 { gridView = !gridView },
-                size = 40
+                size = 40, iconSize = 21
             )
         }
         if (folderStack.size > 1) {
@@ -2703,15 +2751,15 @@ private fun LocalFilesScreen(
             ) {
                 folderStack.forEachIndexed { index, folder ->
                     if (index > 0) {
-                        Text("›", color = TcMutedNow, fontSize = 16.5.sp)
+                        Text("›", color = TcMutedNow, fontSize = 15.sp)
                     }
                     Text(
                         if (index == 0 && folder.uri.scheme == "file") {
                             "Internal Storage"
                         } else folder.name ?: "Folder",
                         color = if (index == folderStack.lastIndex) TcInkNow else TcMutedNow,
-                        fontWeight = if (index == folderStack.lastIndex) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 16.5.sp,
+                        fontWeight = if (index == folderStack.lastIndex) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 15.sp,
                         modifier = Modifier.clickable { onNavigate(index) }
                     )
                 }
@@ -2728,26 +2776,29 @@ private fun LocalFilesScreen(
             exit = fadeOut(tween(0))
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 14.dp).height(48.dp)
+                Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)
                     .clip(CircleShape).background(TcCardNow)
                     .padding(start = 17.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     Icons.Default.Search, null, tint = TcFaintNow,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(11.dp))
                 BasicTextField(
                     value = query, onValueChange = { query = it },
                     modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = TcInkNow, fontSize = 16.sp),
+                    textStyle = TextStyle(
+                        color = TcInkNow, fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     cursorBrush = SolidColor(TcInkNow),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
                             Text(
                                 "Search in this folder", color = TcFaintNow,
-                                fontSize = 16.sp
+                                fontSize = 16.sp, fontWeight = FontWeight.Medium
                             )
                         }
                         inner()
@@ -2821,7 +2872,7 @@ private fun LocalFilesScreen(
                 }
             }
             visible.isEmpty() -> EmptyState(
-                Icons.Default.FolderOpen,
+                Icons.Default.Search,
                 "No matches here",
                 "Try a different name in this folder."
             )
@@ -2833,30 +2884,58 @@ private fun LocalFilesScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(visible, key = { it.uri.toString() }) { doc ->
+                    val gridDark = isSystemInDarkTheme()
                     Column(
-                        Modifier.clip(RoundedCornerShape(22.dp))
-                            .background(TcCardNow.copy(alpha = 0.75f))
+                        Modifier
                             // HTML .gtile:active scale(.94), .16s --ease.
                             .pressScaleClick(pressedScale = 0.94f) {
                                 openFromFiles(doc)
-                            }
-                            .padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 14.dp),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            if (doc.isDirectory) Icons.Default.Folder
-                            else fileKindIcon(fileKindOf(doc.name, false), doc.name),
-                            null,
-                            tint = if (doc.isDirectory) TcInkNow else fileKindColor(fileKindOf(doc.name, false)),
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(Modifier.height(9.dp))
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(1f)
+                                .clip(RoundedCornerShape(21.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        if (gridDark) {
+                                            listOf(
+                                                Color(0xFF344256).copy(alpha = 0.82f),
+                                                Color(0xFF182130).copy(alpha = 0.88f)
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color(0xFFEAEFF4).copy(alpha = 0.94f),
+                                                Color(0xFFC9D3DD).copy(alpha = 0.74f)
+                                            )
+                                        }
+                                    )
+                                )
+                                .border(
+                                    1.dp,
+                                    if (gridDark) {
+                                        Color.White.copy(alpha = 0.18f)
+                                    } else Color.White.copy(alpha = 0.86f),
+                                    RoundedCornerShape(21.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (doc.isDirectory) Icons.Default.Folder
+                                else fileKindIcon(fileKindOf(doc.name, false), doc.name),
+                                null,
+                                tint = if (doc.isDirectory) TcInkNow else fileKindColor(fileKindOf(doc.name, false)),
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
                         Text(
-                            displayName(doc), maxLines = 2, fontSize = 15.sp,
-                            lineHeight = 17.sp,
-                            textAlign = TextAlign.Center, fontWeight = FontWeight.Bold
+                            displayName(doc), maxLines = 2, fontSize = 14.5.sp,
+                            lineHeight = 17.sp, color = TcInkNow,
+                            textAlign = TextAlign.Center
                         )
                         if (!doc.isDirectory) {
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 tcFormatSize(doc.length()), maxLines = 1,
                                 fontSize = 12.5.sp, color = TcMutedNow,
@@ -2893,7 +2972,7 @@ private fun LocalFilesScreen(
                                         .background(TcSegmentTrackNow),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Folder, null, tint = TcInkNow, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Default.Folder, null, tint = TcInkNow, modifier = Modifier.size(21.dp))
                                 }
                             } else {
                                 FileTypeBadge(doc.name, false)
@@ -2901,8 +2980,8 @@ private fun LocalFilesScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    displayName(doc), fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp, maxLines = 1,
+                                    displayName(doc), fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp, maxLines = 1, color = TcInkNow,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -2914,7 +2993,8 @@ private fun LocalFilesScreen(
                                             tcFormatSize(doc.length()) + " · " +
                                             dateFormat.format(Date(doc.lastModified()))
                                     },
-                                    color = TcMutedNow, fontSize = 12.5.sp, maxLines = 1
+                                    color = TcMutedNow, fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1
                                 )
                             }
                             Box(
@@ -2924,8 +3004,10 @@ private fun LocalFilesScreen(
                             ) {
                                 Icon(
                                     Icons.Default.MoreVert, "File actions",
-                                    tint = TcFaintNow,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (isSystemInDarkTheme()) {
+                                        TcFaintNow
+                                    } else Color(0xFF6B7684),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -2984,25 +3066,28 @@ private fun LocalFilesScreen(
                     ) {
                         Text(
                             label, modifier = Modifier.weight(1f), fontSize = 16.sp,
-                            fontWeight = if (sortMode == mode) {
-                                FontWeight.Bold
-                            } else FontWeight.Normal
+                            color = TcInkNow, fontWeight = FontWeight.SemiBold
                         )
                         Icon(
                             if (rowAscending) Icons.Default.ArrowUpward
                             else Icons.Default.ArrowDownward,
                             null,
-                            tint = if (sortMode == mode) TcInkNow else TcFaintNow,
+                            tint = TcInkNow,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
                 HorizontalDivider(color = TcDividerNow)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 18.dp),
+                    Modifier.fillMaxWidth()
+                        .padding(start = 2.dp, end = 2.dp, top = 18.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Show folders first", modifier = Modifier.weight(1f), fontSize = 17.5.sp)
+                    Text(
+                        "Show folders first", modifier = Modifier.weight(1f),
+                        fontSize = 17.5.sp, color = TcInkNow,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     TcSwitch(
                         checked = foldersFirst,
                         onCheckedChange = { foldersFirst = it },
@@ -3028,6 +3113,74 @@ private fun LocalFilesScreen(
 }
 
 // ---------------- Search (device + cloud combined, no scope toggle) ----------------
+
+/** UI file search .chiprow .chip: every chip 132x40, centred,
+ *  14.5/600, glass off and ink on, press scale .94. */
+@Composable
+private fun SearchFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = tcCurrentPalette()
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val chipTween = tween<Color>(if (animationsEnabled) 200 else 0, easing = TcEase)
+    val fg by animateColorAsState(
+        if (selected) palette.selectedFg else palette.ink, chipTween, label = "searchChipFg"
+    )
+    val fillTop by animateColorAsState(
+        if (selected) palette.selected[0] else palette.glass[0], chipTween,
+        label = "searchChipFillTop"
+    )
+    val fillBottom by animateColorAsState(
+        if (selected) palette.selected[1] else palette.glass[1], chipTween,
+        label = "searchChipFillBottom"
+    )
+    val chipBorder by animateColorAsState(
+        if (selected) {
+            if (palette.dark) Color.White.copy(alpha = 0.95f) else palette.darkLine
+        } else palette.glassLine,
+        chipTween, label = "searchChipBorder"
+    )
+    Box(
+        Modifier.width(132.dp).height(40.dp)
+            .tcPressableGlass(
+                CircleShape, onClick, darkSurface = selected, small = true,
+                pressedScale = 0.94f,
+                fillColors = listOf(fillTop, fillBottom), borderColor = chipBorder
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label, color = fg, fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1
+        )
+    }
+}
+
+/** UI file search .thumb: 44, radius 13, type gradient, white icon. */
+@Composable
+private fun SearchThumb(name: String?, isDirectory: Boolean) {
+    val kind = fileKindOf(name, isDirectory)
+    val colours = when (kind) {
+        FileKind.Images -> listOf(Color(0xFFF78BB8), Color(0xFFC44FD6))
+        FileKind.Videos -> listOf(Color(0xFF9A7BFF), Color(0xFF4A3AFF))
+        FileKind.Audio -> listOf(Color(0xFF2FD4C4), Color(0xFF1A7FD4))
+        FileKind.Docs -> listOf(Color(0xFFFF7A72), Color(0xFFEE4440))
+        FileKind.Apps -> listOf(Color(0xFF4A9BFF), Color(0xFF2F6FE0))
+        FileKind.Archives -> listOf(Color(0xFF5B6B80), Color(0xFF39465A))
+        FileKind.Folders -> listOf(Color(0xFFFFB84D), Color(0xFFF59A1B))
+        FileKind.Other -> listOf(Color(0xFF5B6B80), Color(0xFF39465A))
+    }
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(13.dp))
+            .background(Brush.linearGradient(colours)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            fileKindIcon(kind, name), null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
 
 @Composable
 private fun SearchFilesScreen(
@@ -3103,29 +3256,36 @@ private fun SearchFilesScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack, size = 42)
+            BlackCircleButton(
+                Icons.Default.ChevronLeft, "Back", onBack,
+                size = 42, iconSize = 22
+            )
             Row(
-                Modifier.weight(1f).height(48.dp)
+                Modifier.weight(1f).height(52.dp)
                     .clip(CircleShape).background(TcCardNow)
                     .padding(start = 17.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     Icons.Default.Search, null, tint = TcFaintNow,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(11.dp))
                 BasicTextField(
                     value = query, onValueChange = { query = it },
                     modifier = Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = TcInkNow, fontSize = 16.sp),
+                    textStyle = TextStyle(
+                        color = TcInkNow, fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     cursorBrush = SolidColor(TcInkNow),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
                             Text(
                                 "Search files and folders", color = TcFaintNow,
-                                fontSize = 16.sp, maxLines = 1
+                                fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1
                             )
                         }
                         inner()
@@ -3134,20 +3294,35 @@ private fun SearchFilesScreen(
             }
         }
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                .padding(horizontal = 2.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            Modifier.fillMaxWidth()
+                // Chip row bleeds to both screen edges (margin -16).
+                .layout { measurable, constraints ->
+                    val bleed = 16.dp.roundToPx()
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            maxWidth = constraints.maxWidth + bleed * 2
+                        )
+                    )
+                    layout(constraints.maxWidth, placeable.height) {
+                        placeable.place(-bleed, 0)
+                    }
+                }
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            chips.forEach { label -> PillChip(label, chip == label) { chip = label } }
+            chips.forEach { label ->
+                SearchFilterChip(label, chip == label) { chip = label }
+            }
         }
         Spacer(Modifier.height(10.dp))
         when {
             idle -> EmptyState(
                 Icons.Default.Search, "Search your files",
                 if (telegramConnected) {
-                    "Files, photos, music and folders on this device and in your Telegram cloud."
+                    "Files, photos, music and folders\non this device and in your Telegram cloud."
                 } else {
-                    "Files, photos, music and folders on this device. Connect Telegram to search your cloud too."
+                    "Files, photos, music and folders\non this device. Connect Telegram to search your cloud too."
                 }
             )
             scanning && results.isEmpty() && cloudResults.isEmpty() ->
@@ -3156,9 +3331,9 @@ private fun SearchFilesScreen(
                 EmptyState(
                     Icons.Default.Search, "No results found",
                     if (telegramConnected) {
-                        "Files, photos, music and folders on this device and in your Telegram cloud."
+                        "Files, photos, music and folders\non this device and in your Telegram cloud."
                     } else {
-                        "Files, photos, music and folders on this device. Connect Telegram to search your cloud too."
+                        "Files, photos, music and folders\non this device. Connect Telegram to search your cloud too."
                     }
                 )
             }
@@ -3190,13 +3365,14 @@ private fun SearchFilesScreen(
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    FileTypeBadge(item.name, item.isDirectory, size = 50)
+                                    SearchThumb(item.name, item.isDirectory)
                                     Spacer(Modifier.width(13.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             item.name ?: "Unnamed",
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             fontSize = 16.5.sp, maxLines = 1,
+                                            color = TcInkNow,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
@@ -3204,6 +3380,7 @@ private fun SearchFilesScreen(
                                             else fileKindOf(item.name, false).label +
                                                 " · " + tcFormatSize(item.length()),
                                             color = TcMutedNow, fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1
                                         )
                                     }
@@ -3222,13 +3399,14 @@ private fun SearchFilesScreen(
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    FileTypeBadge(file.name, false, size = 50)
+                                    SearchThumb(file.name, false)
                                     Spacer(Modifier.width(13.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             file.name,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             fontSize = 16.5.sp, maxLines = 1,
+                                            color = TcInkNow,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
@@ -3236,6 +3414,7 @@ private fun SearchFilesScreen(
                                                 fileKindOf(file.name, false).label +
                                                 " · " + tcFormatSize(file.size),
                                             color = TcMutedNow, fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1
                                         )
                                     }
@@ -4179,7 +4358,7 @@ private fun CountryPickerDialog(
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 40.dp)
-                    .clip(RoundedCornerShape(30.dp)).background(TcSheetNow)
+                    .clip(RoundedCornerShape(30.dp)).background(TcSheetExactNow)
                     .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 14.dp)
             ) {
                 Text(
@@ -5142,7 +5321,7 @@ private fun SavedMessagesScreen(
                 .padding(horizontal = 16.dp).padding(bottom = 112.dp)
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp),
+                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BlackCircleButton(
@@ -5153,20 +5332,23 @@ private fun SavedMessagesScreen(
                         savedQuery = ""
                         refreshStructure()
                     },
-                    size = 42
+                    size = 42, iconSize = 22
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     HandHeading("Saved Messages", size = 27)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
-                            Modifier.size(9.dp).clip(CircleShape)
+                            Modifier.size(10.dp).clip(CircleShape)
                                 .background(TcGreen)
                         )
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "${String.format(Locale.US, "%,d", savedTotal ?: savedFiles.size)} files · synced",
-                            color = TcMutedNow, fontSize = 13.sp, maxLines = 1
+                            color = TcMutedNow, fontSize = 16.sp, maxLines = 1
                         )
                     }
                 }
@@ -5176,36 +5358,43 @@ private fun SavedMessagesScreen(
                         savedSearching = !savedSearching
                         if (!savedSearching) savedQuery = ""
                     },
-                    size = 42
+                    size = 42, iconSize = 22
                 )
             }
+            val savedDensity = LocalDensity.current
             AnimatedVisibility(
                 visible = savedSearching,
-                enter = fadeIn(tween(300, easing = TcScreenEase)) +
-                    slideInVertically(tween(300, easing = TcScreenEase)) { it / 3 },
-                exit = fadeOut(tween(180))
+                enter = fadeIn(tween(300, easing = TcEase)) +
+                    slideInVertically(tween(300, easing = TcEase)) {
+                        with(savedDensity) { 14.dp.roundToPx() }
+                    },
+                exit = fadeOut(tween(0))
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 14.dp).height(48.dp)
+                    Modifier.fillMaxWidth().padding(bottom = 14.dp).height(52.dp)
                         .clip(CircleShape).background(TcCardNow)
                         .padding(start = 17.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.Search, null, tint = TcFaintNow,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(11.dp))
                     BasicTextField(
                         value = savedQuery, onValueChange = { savedQuery = it },
                         modifier = Modifier.weight(1f), singleLine = true,
-                        textStyle = TextStyle(color = TcInkNow, fontSize = 16.sp),
+                        textStyle = TextStyle(
+                            color = TcInkNow, fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
                         cursorBrush = SolidColor(TcInkNow),
                         decorationBox = { inner ->
                             if (savedQuery.isEmpty()) {
                                 Text(
                                     "Search Saved Messages", color = TcFaintNow,
-                                    fontSize = 16.sp
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                             inner()
@@ -5216,18 +5405,20 @@ private fun SavedMessagesScreen(
             Box(
                 Modifier.fillMaxWidth().height(52.dp).clip(CircleShape)
                     .background(TcSelectedNow)
-                    .pressScaleClick(onClick = { onUpload(null, null) }),
+                    .pressScaleClick(pressedScale = 0.965f) {
+                        onUpload(null, null)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Default.CloudUpload, null, tint = TcSelectedFgNow,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         "Upload to Saved Messages", color = TcSelectedFgNow,
-                        fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -5270,7 +5461,7 @@ private fun SavedMessagesScreen(
                                     .padding(horizontal = 16.dp, vertical = 14.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    FileTypeBadge(file.name, false, size = 48)
+                                    FileTypeBadge(file.name, false, size = 42)
                                     Spacer(Modifier.width(14.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(
@@ -5283,6 +5474,7 @@ private fun SavedMessagesScreen(
                                             fileKindOf(file.name, false).label +
                                                 " · " + tcFormatSize(file.size),
                                             color = TcMutedNow, fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1
                                         )
                                     }
@@ -5290,9 +5482,29 @@ private fun SavedMessagesScreen(
                                         Modifier.clip(CircleShape)
                                             .background(
                                                 if (downloaded) {
-                                                    Color(0xFF1F9D55)
-                                                        .copy(alpha = 0.14f)
-                                                } else TcSelectedNow
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            Color(0xFFD6F6E4).copy(alpha = 0.82f),
+                                                            Color(0xFFB2E8CA).copy(alpha = 0.58f)
+                                                        )
+                                                    )
+                                                } else {
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            Color(0xFF303D4E).copy(alpha = 0.8f),
+                                                            Color(0xFF111720).copy(alpha = 0.86f)
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (downloaded) {
+                                                    Color.White.copy(alpha = 0.8f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.2f)
+                                                },
+                                                CircleShape
                                             )
                                             .pressScaleClick(onClick = {
                                                 if (downloaded) {
@@ -5317,17 +5529,21 @@ private fun SavedMessagesScreen(
                                                 } else Icons.Default.Download,
                                                 null,
                                                 tint = if (downloaded) {
-                                                    Color(0xFF0A6E3E)
-                                                } else TcSelectedFgNow,
-                                                modifier = Modifier.size(16.dp)
+                                                    if (isSystemInDarkTheme()) {
+                                                        Color(0xFF3DDC84)
+                                                    } else Color(0xFF0A6E3E)
+                                                } else Color.White,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(Modifier.width(7.dp))
                                             Text(
                                                 if (downloaded) "Saved"
                                                 else "Download",
                                                 color = if (downloaded) {
-                                                    Color(0xFF0A6E3E)
-                                                } else TcSelectedFgNow,
+                                                    if (isSystemInDarkTheme()) {
+                                                        Color(0xFF3DDC84)
+                                                    } else Color(0xFF0A6E3E)
+                                                } else Color.White,
                                                 fontSize = 14.5.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -5998,7 +6214,8 @@ private fun SavedMessagesScreen(
                 )
                 Text(
                     "Photo auto-sync", fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold, color = TcInkNow
+                    fontWeight = FontWeight.ExtraBold, color = TcInkNow,
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
                 Text(
                     if (syncStore.enabled) {
@@ -6307,6 +6524,25 @@ private fun UploadCloudDialog(
         animationSpec = tween(if (animationsEnabled) 640 else 0, easing = TcScreenEase),
         label = "uploadCloudGlide"
     )
+    // Seam pulse .8s ease-in-out alternate while feeding; sweep
+    // .85s cubic-bezier(.32,.72,.24,1) after a .28s delay.
+    val seamPulse = remember { Animatable(0f) }
+    LaunchedEffect(state.phase, animationsEnabled) {
+        if (animationsEnabled && !done && !failed) {
+            while (true) {
+                seamPulse.animateTo(1f, tween(800, easing = TcEaseInOut))
+                seamPulse.animateTo(0f, tween(800, easing = TcEaseInOut))
+            }
+        } else seamPulse.snapTo(0.5f)
+    }
+    val sweep = remember { Animatable(0f) }
+    LaunchedEffect(processing, animationsEnabled) {
+        if (processing && animationsEnabled) {
+            sweep.snapTo(0f)
+            delay(280)
+            sweep.animateTo(1f, tween(850, easing = TcScreenEase))
+        } else sweep.snapTo(0f)
+    }
     val fileRise by animateFloatAsState(
         targetValue = when {
             failed -> 0f
@@ -6331,10 +6567,10 @@ private fun UploadCloudDialog(
             exit = fadeOut(tween(0)) + scaleOut(tween(0), targetScale = 0.95f)
         ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 28.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(TcSheetNow)
-                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(27.dp))
+                    .background(TcSheetExactNow)
+                    .padding(21.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -6345,21 +6581,24 @@ private fun UploadCloudDialog(
                         failed -> "Connection dropped"
                         else -> "Uploading"
                     },
-                    fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
                     color = if (dark) Color(0xFFEEF3FA) else TcInkNow,
                     textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     "to " + state.destination,
                     color = if (dark) Color(0xFFC7D3E2) else TcMutedNow,
                     fontSize = 15.sp, textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 OriginalQualityBadge(state.originalQuality)
+                Spacer(Modifier.height(6.dp))
 
                 // Stage: cloud on top, file card rising into its mouth
-                Box(
-                    Modifier.fillMaxWidth().height(252.dp),
+                BoxWithConstraints(
+                    Modifier.widthIn(max = 300.dp).fillMaxWidth()
+                        .height(252.dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Box(
@@ -6375,14 +6614,20 @@ private fun UploadCloudDialog(
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width
                             val h = size.height
+                            // UI file cloud path, viewBox 220x140
+                            // fitted meet into the 212x140 wrap.
+                            val cs = w / 220f
+                            val cyOff = (h - 140f * cs) / 2f
+                            fun arcRect(cx: Float, cy: Float, r: Float) = Rect(
+                                (cx - r) * cs, (cy - r) * cs + cyOff,
+                                (cx + r) * cs, (cy + r) * cs + cyOff
+                            )
                             val cloud = Path().apply {
-                                moveTo(w * 0.22f, h * 0.92f)
-                                cubicTo(w * 0.05f, h * 0.92f, w * 0.02f, h * 0.72f, w * 0.08f, h * 0.58f)
-                                cubicTo(w * 0.12f, h * 0.44f, w * 0.22f, h * 0.40f, w * 0.30f, h * 0.40f)
-                                cubicTo(w * 0.34f, h * 0.20f, w * 0.48f, h * 0.08f, w * 0.62f, h * 0.12f)
-                                cubicTo(w * 0.76f, h * 0.16f, w * 0.84f, h * 0.30f, w * 0.86f, h * 0.42f)
-                                cubicTo(w * 0.96f, h * 0.48f, w * 1.0f, h * 0.62f, w * 0.96f, h * 0.76f)
-                                cubicTo(w * 0.92f, h * 0.88f, w * 0.84f, h * 0.92f, w * 0.76f, h * 0.92f)
+                                moveTo(58f * cs, 122f * cs + cyOff)
+                                lineTo(162f * cs, 122f * cs + cyOff)
+                                arcTo(arcRect(161.65f, 88f, 34f), 89.41f, -168.65f, false)
+                                arcTo(arcRect(120.27f, 59.7f, 48f), -6.1f, -149.67f, false)
+                                arcTo(arcRect(67.25f, 81f, 40f), -77.29f, -180f, false)
                                 close()
                             }
                             drawPath(
@@ -6392,7 +6637,8 @@ private fun UploadCloudDialog(
                             )
                             // Liquid fill with a sloshing wave surface
                             clipPath(cloud) {
-                                val level = h * (1f - fill.coerceIn(0f, 1f))
+                                val level = (140f - 118f *
+                                    fill.coerceIn(0f, 1f)) * cs + cyOff
                                 val liquid = Path().apply {
                                     moveTo(0f, h)
                                     lineTo(0f, level)
@@ -6400,8 +6646,8 @@ private fun UploadCloudDialog(
                                     for (i in 0..steps) {
                                         val px = w * i / steps
                                         val py = level + sin(
-                                            wave.value + i * 0.55f
-                                        ) * h * 0.022f
+                                            wave.value + px / (34f * cs)
+                                        ) * 1.9f * cs
                                         lineTo(px, py)
                                     }
                                     lineTo(w, h)
@@ -6417,11 +6663,69 @@ private fun UploadCloudDialog(
                                         }
                                     )
                                 )
-                                // Gloss
+                                // Gloss ellipse cx88 cy42 rx42 ry15
+                                // rotate -14, then the processing sweep.
+                                withTransform({
+                                    rotate(
+                                        -14f,
+                                        Offset(88f * cs, 42f * cs + cyOff)
+                                    )
+                                }) {
+                                    drawOval(
+                                        Color.White.copy(
+                                            alpha = if (dark) 0.22f else 0.34f
+                                        ),
+                                        topLeft = Offset(
+                                            46f * cs, 27f * cs + cyOff
+                                        ),
+                                        size = Size(84f * cs, 30f * cs)
+                                    )
+                                }
+                                if (sweep.value > 0f && sweep.value < 1f) {
+                                    val sweepX = (55f - 190f +
+                                        380f * sweep.value) * cs
+                                    val sweepAlpha = when {
+                                        sweep.value < 0.18f ->
+                                            0.85f * sweep.value / 0.18f
+                                        sweep.value > 0.82f ->
+                                            0.85f * (1f - sweep.value) / 0.18f
+                                        else -> 0.85f
+                                    }
+                                    withTransform({
+                                        rotate(
+                                            -18f,
+                                            Offset(sweepX + 35f * cs, h / 2f)
+                                        )
+                                    }) {
+                                        drawRect(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    Color.White.copy(alpha = 0f),
+                                                    Color.White.copy(
+                                                        alpha = 0.75f * sweepAlpha
+                                                    ),
+                                                    Color.White.copy(alpha = 0f)
+                                                ),
+                                                startX = sweepX,
+                                                endX = sweepX + 70f * cs
+                                            ),
+                                            topLeft = Offset(sweepX, -10f * cs),
+                                            size = Size(70f * cs, 160f * cs)
+                                        )
+                                    }
+                                }
+                            }
+                            // Seam ellipse cx110 cy121 rx48 ry7,
+                            // pulsing while the file feeds in.
+                            if (!done && !failed) {
                                 drawOval(
-                                    Color.White.copy(alpha = if (dark) 0.22f else 0.34f),
-                                    topLeft = Offset(w * 0.30f, h * 0.14f),
-                                    size = Size(w * 0.42f, h * 0.30f)
+                                    Color(0xFF5AB0FF).copy(
+                                        alpha = 0.3f + 0.4f * seamPulse.value
+                                    ),
+                                    topLeft = Offset(
+                                        62f * cs, 114f * cs + cyOff
+                                    ),
+                                    size = Size(96f * cs, 14f * cs)
                                 )
                             }
                             drawPath(
@@ -6432,32 +6736,67 @@ private fun UploadCloudDialog(
                             )
                             // Done rings + sparks
                             if (doneProgress.value > 0f) {
+                                // Rings .95s delays .16/.29s,
+                                // scale 1.02 to 1.5, opacity .85 to 0.
                                 for (ringIndex in 0..1) {
-                                    val rp = ((doneProgress.value - ringIndex * 0.14f) / 0.86f)
+                                    val elapsed = doneProgress.value * 1100f
+                                    val rp = ((elapsed - 160f -
+                                        ringIndex * 130f) / 950f)
                                         .coerceIn(0f, 1f)
                                     if (rp > 0f && rp < 1f) {
-                                        drawPath(
-                                            cloud,
-                                            Color(0xFF27B463).copy(alpha = 0.85f * (1f - rp)),
-                                            style = Stroke(2.dp.toPx())
-                                        )
+                                        val ringScale = 1.02f + 0.48f * rp
+                                        withTransform({
+                                            scale(
+                                                ringScale, ringScale,
+                                                Offset(w / 2f, h / 2f)
+                                            )
+                                        }) {
+                                            drawPath(
+                                                cloud,
+                                                Color(0xFF27B463).copy(
+                                                    alpha = 0.85f * (1f - rp)
+                                                ),
+                                                style = Stroke(2f * cs)
+                                            )
+                                        }
                                     }
                                 }
-                                val centre = Offset(w * 0.5f, h * 0.52f)
-                                for (i in 0 until 8) {
-                                    val angle = i * (PI / 4).toFloat()
-                                    val dist = (26f + 54f * doneProgress.value) * (w / 212f)
-                                    drawCircle(
-                                        listOf(
-                                            Color(0xFF27B463), Color(0xFF5AB0FF),
-                                            Color(0xFFF3B539), Color(0xFF27B463)
-                                        )[i % 4].copy(alpha = 1f - doneProgress.value),
-                                        3.5.dp.toPx() * (1f - doneProgress.value * 0.5f),
-                                        Offset(
-                                            centre.x + cos(angle) * dist,
-                                            centre.y + sin(angle) * dist * 0.72f
-                                        )
+                                // 16 sparks, delay .24s, .88 to
+                                // 1.18s, from stage 147/96 area.
+                                val sparkElapsed =
+                                    doneProgress.value * 1100f - 240f
+                                if (sparkElapsed > 0f) {
+                                    val centre = Offset(
+                                        103f * cs, 96f * cs
                                     )
+                                    val sparkCols = listOf(
+                                        Color(0xFF27B463), Color(0xFF5AB0FF),
+                                        Color(0xFFF5A623), Color(0xFF16A34A),
+                                        Color(0xFF7CC4FF)
+                                    )
+                                    for (i in 0 until 16) {
+                                        val dur = 880f + (i * 37 % 300)
+                                        val sp = (sparkElapsed / dur)
+                                            .coerceIn(0f, 1f)
+                                        if (sp <= 0f || sp >= 1f) continue
+                                        val angle = (i / 16f) *
+                                            (2f * PI).toFloat()
+                                        val dist = (46f + (92f +
+                                            (i * 29 % 42)) * sp) * cs
+                                        drawCircle(
+                                            sparkCols[i % 5].copy(
+                                                alpha = 1f - sp
+                                            ),
+                                            3.5f * cs *
+                                                (1f - sp * 0.5f),
+                                            Offset(
+                                                centre.x + cos(angle) * dist,
+                                                centre.y + sin(angle) *
+                                                    dist * 0.72f +
+                                                    10f * cs * sp * sp
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -6512,8 +6851,11 @@ private fun UploadCloudDialog(
                     // Percent pill beside the cloud
                     if (percentShown in 0..100) {
                         Box(
-                            Modifier.align(Alignment.TopCenter)
-                                .offset(x = 104.dp, y = if (done) 110.dp else 92.dp)
+                            Modifier.align(Alignment.TopStart)
+                                .offset(
+                                    x = maxWidth / 2 + 64.dp,
+                                    y = (92f + 30f * cloudGlide).dp
+                                )
                                 .clip(CircleShape)
                                 .background(
                                     when {
@@ -6545,11 +6887,11 @@ private fun UploadCloudDialog(
                                 }
                         ) {
                             Row(
-                                Modifier.widthIn(max = 248.dp)
+                                Modifier.width(248.dp)
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(
-                                        if (dark) Color(0xFF26344A).copy(alpha = 0.92f)
-                                        else Color.White.copy(alpha = 0.9f)
+                                        if (dark) Color(0xFF26344A).copy(alpha = 0.86f)
+                                        else Color.White.copy(alpha = 0.82f)
                                     )
                                     .border(
                                         1.dp,
@@ -6566,13 +6908,13 @@ private fun UploadCloudDialog(
                                     Text(
                                         state.fileName,
                                         color = if (dark) Color(0xFFEEF3FA) else TcInkNow,
-                                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                        fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         fileKindOf(state.fileName, false).label,
                                         color = if (dark) Color(0xFFC7D3E2) else TcMutedNow,
-                                        fontSize = 13.sp, maxLines = 1
+                                        fontSize = 13.5.sp, maxLines = 1
                                     )
                                 }
                             }
@@ -6598,6 +6940,7 @@ private fun UploadCloudDialog(
                     }
                 }
 
+                Spacer(Modifier.height(8.dp))
                 Text(
                     when {
                         processing -> "Almost there…"
@@ -6622,35 +6965,46 @@ private fun UploadCloudDialog(
                         dark -> Color(0xFFC7D3E2)
                         else -> TcMutedNow
                     },
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = if (done || failed) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.heightIn(min = 24.dp)
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(20.dp))
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 54.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (failed) {
                         OutlinedButton(
                             onClick = onClose, shape = CircleShape,
-                            modifier = Modifier.weight(1f).height(52.dp)
-                        ) { Text("Close", color = if (dark) Color.White else TcInkNow) }
+                            modifier = Modifier.weight(1f).height(50.dp)
+                        ) {
+                            Text(
+                                "Close",
+                                color = if (dark) Color.White else TcInkNow,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         Button(
                             onClick = onRetry, shape = CircleShape,
-                            modifier = Modifier.weight(1f).height(52.dp),
+                            modifier = Modifier.weight(1f).height(50.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = TcSelectedNow)
                         ) {
-                            Icon(Icons.Default.CloudUpload, null, tint = TcSelectedFgNow, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Retry", color = TcSelectedFgNow, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.CloudUpload, null, tint = TcSelectedFgNow, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "Retry", color = TcSelectedFgNow,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     } else if (done) {
                         // UI file: no actions while Uploaded shows;
                         // the dialog auto-closes with the toast.
-                        Spacer(Modifier.fillMaxWidth().height(52.dp))
+                        Spacer(Modifier.fillMaxWidth().height(54.dp))
                     } else {
                         // UI file running actions: one ghost Cancel
                         // pill, 50 high, 16.5/600.
