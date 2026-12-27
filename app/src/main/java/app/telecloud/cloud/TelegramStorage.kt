@@ -63,29 +63,45 @@ enum class StorageCategory(val roomTitle: String, val topicIconColor: Int) {
 }
 
 /**
- * The ONE place that decides how a TeleCloud supergroup is created.
+ * The ONE place that decides how a TeleCloud forum group is created.
  *
- * Regression guard for the v0.4.3/v0.4.5 bug: createRoom passed the
- * two booleans positionally and Telegram created CHANNELS with no
- * topics. Current TDLib docs list the constructor order as
- * (title, isForum, isChannel), yet the pinned TDLib build on device
- * created channels from exactly that order, so positional order is
- * NEVER trusted here: both creation sites use the no-arg constructor
- * plus named field assignment (isForum / isChannel), which is
- * unambiguous in the generated TdApi.java of any TDLib version. Every
- * TeleCloud room and folder group must be a private forum GROUP:
- * isChannel = false, isForum = true. Both creation sites
- * (TelegramStorage.createRoom and TelegramClientManager.createFolder)
- * build their request from [args], and the unit test
- * TeleCloudGroupCreationTest pins these values so a channel can never
- * ship again. Pure Kotlin (no TDLib/Android types) so it is JVM
- * testable as-is.
+ * Root fix (v0.4.9): rooms are NEVER created through the direct
+ * supergroup-creation request any more. That request is the channel
+ * path: on Rafsan's device it kept producing CHANNELS with no topics
+ * (v0.4.3, v0.4.5, and again in v0.4.8) even though both sites used
+ * the no-arg constructor with named isForum = true / isChannel =
+ * false fields, exactly as the pinned TDLib scheme documents. A
+ * basic group cannot be a channel, and upgrading a basic group can
+ * only produce a supergroup GROUP, so creation now always goes
+ * basic group -> upgrade -> forum toggle, with Telegram verification
+ * after every step (see [ForumGroupCreator]). Every TeleCloud room
+ * and folder group is a private forum GROUP: isChannel = false,
+ * isForum = true. The unit test TeleCloudGroupCreationTest bans the
+ * direct supergroup-creation request from main sources and pins
+ * these values so a channel can never ship again. Pure Kotlin (no
+ * TDLib/Android types) so it is JVM testable as-is.
  */
 object ForumGroupCreation {
     /** Never true: TeleCloud rooms are groups, never channels. */
     const val IS_CHANNEL = false
     /** Always true: topics must work from the start. */
     const val IS_FORUM = true
+    /** Forum tabs/sidebar stay off: topics list inside the group. */
+    const val HAS_FORUM_TABS = false
+    const val HAS_FORUM_SIDEBAR = false
+
+    /**
+     * The only creation path, in order. The direct supergroup
+     * creation request is deliberately absent: it is the channel
+     * path that produced channels on device.
+     */
+    val CREATION_STEPS = listOf(
+        "CreateNewBasicGroupChat",
+        "SetChatDescription",
+        "UpgradeBasicGroupChatToSupergroupChat",
+        "ToggleSupergroupIsForum",
+        "SetChatDescription"
+    )
 
     data class Args(
         val title: String,
@@ -109,7 +125,420 @@ object ForumGroupCreation {
         if (!sample.isForum) failures.add("forum group args must have isForum=true")
         if (IS_CHANNEL) failures.add("IS_CHANNEL must stay false")
         if (!IS_FORUM) failures.add("IS_FORUM must stay true")
+        if (HAS_FORUM_TABS) failures.add("HAS_FORUM_TABS must stay false")
+        if (HAS_FORUM_SIDEBAR) failures.add("HAS_FORUM_SIDEBAR must stay false")
+        if (CREATION_STEPS.firstOrNull() != "CreateNewBasicGroupChat")
+            failures.add("creation must start from a basic group")
+        if ("UpgradeBasicGroupChatToSupergroupChat" !in CREATION_STEPS)
+            failures.add("creation must upgrade the basic group")
+        if ("ToggleSupergroupIsForum" !in CREATION_STEPS)
+            failures.add("creation must turn forum mode on")
         return failures
+    }
+}
+
+/** TDLib service-message content types, by class name. */
+internal val TELEGRAM_SERVICE_MESSAGE_TYPES = setOf(
+    "MessageChatAddMembers", "MessageChatDeleteMember",
+        "MessageChatChangeTitle", "MessageChatChangePhoto",
+        "MessageChatDeletePhoto", "MessageChatSetTheme",
+        "MessageChatSetBackground", "MessageChatJoinByLink",
+        "MessageChatJoinByRequest", "MessageChatUpgradeTo",
+        "MessageChatUpgradeFrom", "MessageSupergroupChatCreate",
+        "MessageBasicGroupChatCreate", "MessageForumTopicCreated",
+        "MessageForumTopicEdited", "MessageForumTopicIsClosedToggled",
+        "MessageForumTopicIsHiddenToggled", "MessagePinMessage",
+        "MessageScreenshotTaken", "MessageContactRegistered",
+        "MessageWebsiteConnected", "MessageCustomServiceAction",
+        "MessageGameScore", "MessagePaymentSuccessful",
+        "MessagePaymentSuccessfulBot", "MessageCall",
+        "MessageGroupCall", "MessageVideoChatStarted",
+        "MessageVideoChatEnded", "MessageVideoChatParticipantsInvited",
+        "MessageProximityAlertTriggered", "MessageSuggestProfilePhoto",
+        "MessageGiveawayCreated", "MessageGiveawayCompleted",
+        "MessageGiveawayWinners", "MessageBoostApply",
+        "MessageChatBoost", "MessageDirectMessagePriceChanged",
+        "MessagePaidMessagePriceChanged", "MessageChecklistTasksDone",
+        "MessageChecklistTasksAdded"
+        )
+
+/**
+ * Creates one private forum GROUP without ever touching the direct
+ * supergroup-creation (channel) path. Both creation sites
+ * (TelegramStorage.createRoom and TelegramClientManager.createFolder)
+ * go through here, so the path cannot drift between them.
+ *
+ * Steps, each verified with Telegram before the next:
+ * 1. CreateNewBasicGroupChat (empty userIds, title) - a basic group
+ *    cannot be a channel;
+ * 2. GetChat proves ChatTypeBasicGroup, then SetChatDescription
+ *    writes the TeleCloud marker, so even a half-finished basic
+ *    group is provably ours and a retry adopts and upgrades it
+ *    instead of creating a duplicate;
+ * 3. UpgradeBasicGroupChatToSupergroupChat - upgrading a basic
+ *    group can only produce a supergroup GROUP; the returned chat
+ *    must prove ChatTypeSupergroup with isChannel = false;
+ * 4. GetSupergroup proves isChannel = false; ToggleSupergroupIsForum
+ *    (isForum = true, hasForumTabs = false, hasForumSidebar = false)
+ *    turns topics on when needed, then GetSupergroup re-proves
+ *    isChannel = false and isForum = true;
+ * 5. SetChatDescription writes the marker on the supergroup.
+ * Logo, default topic and the chat-folder tab stay with the caller
+ * (storage setup), exactly as before.
+ *
+ * Hard stop: if any step proves a CHANNEL, creation stops at once,
+ * the channel is never labelled a group, and it is deleted only
+ * when its history is proven to hold nothing but service messages;
+ * otherwise it is kept for migration and reported exactly.
+ */
+class ForumGroupCreator(
+    private val send: (
+        TdApi.Function<*>,
+        (TdApi.Object?, String?) -> Unit
+    ) -> Unit
+) {
+    /**
+     * [chat] is the chat that really exists after the attempt (null
+     * when nothing was created or an empty proven channel was
+     * removed). [error] is null only on a verified forum group with
+     * its marker set. [verifiedForumGroup] stays true when the group
+     * itself is proven and only the description marker failed, so
+     * the caller may map and use it instead of duplicating it.
+     */
+    data class Outcome(
+        val chat: TdApi.Chat?,
+        val error: String?,
+        val provedChannel: Boolean = false,
+        val verifiedForumGroup: Boolean = false,
+        val removedEmptyChannel: Boolean = false
+    )
+
+    fun create(
+        title: String,
+        description: String,
+        callback: (Outcome) -> Unit
+    ) {
+        val args = ForumGroupCreation.args(title, description)
+        check(!args.isChannel && args.isForum) {
+            "TeleCloud groups must be forum groups, never channels"
+        }
+        // Named fields only, never positional: field order has
+        // changed between TDLib versions before.
+        val create = TdApi.CreateNewBasicGroupChat().apply {
+            userIds = LongArray(0)
+            this.title = args.title
+            messageAutoDeleteTime = 0
+        }
+        send(create) { result, error ->
+            val created = result as? TdApi.CreatedBasicGroupChat
+            when {
+                created == null || created.chatId == 0L -> callback(
+                    Outcome(
+                        null,
+                        error ?: "Telegram did not return the new group."
+                    )
+                )
+                else -> send(TdApi.GetChat(created.chatId)) { chatResult, chatError ->
+                    val chat = chatResult as? TdApi.Chat
+                    when {
+                        chat == null -> callback(
+                            Outcome(
+                                null,
+                                chatError
+                                    ?: "Telegram created the \"$title\" basic " +
+                                    "group but it could not be checked. " +
+                                    "TeleCloud will retry automatically and " +
+                                    "reuse it instead of creating another."
+                            )
+                        )
+                        chat.type is TdApi.ChatTypeBasicGroup ->
+                            setDescription(chat, args.description) {
+                                // Marker failure here is not fatal: it
+                                // is written again after the upgrade.
+                                upgradeToForumGroup(
+                                    chat, title, args.description, callback
+                                )
+                            }
+                        (chat.type as? TdApi.ChatTypeSupergroup)
+                            ?.isChannel == true ->
+                            channelStop(chat, title, callback)
+                        else -> callback(
+                            Outcome(
+                                chat,
+                                "Telegram created \"$title\" as something " +
+                                    "other than a basic group, so setup " +
+                                    "stopped. It was not used as a group."
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Upgrades an existing basic group (freshly created, or adopted
+     * on a retry after an interrupted creation) to a verified forum
+     * group. Also accepts an already-upgraded supergroup chat and
+     * just verifies/toggles it, so retries are idempotent.
+     */
+    fun upgradeToForumGroup(
+        chat: TdApi.Chat,
+        title: String,
+        description: String,
+        callback: (Outcome) -> Unit
+    ) {
+        val type = chat.type
+        when {
+            type is TdApi.ChatTypeBasicGroup -> {
+                val upgrade =
+                    TdApi.UpgradeBasicGroupChatToSupergroupChat().apply {
+                        chatId = chat.id
+                    }
+                send(upgrade) { result, error ->
+                    val upgraded = result as? TdApi.Chat
+                    when {
+                        upgraded == null -> callback(
+                            Outcome(
+                                chat,
+                                (error ?: "Telegram did not upgrade " +
+                                    "the \"$title\" group.") +
+                                    " The basic group is kept and will " +
+                                    "be reused and upgraded on retry, " +
+                                    "not duplicated."
+                            )
+                        )
+                        else -> verifySupergroup(
+                            upgraded, title, description, callback
+                        )
+                    }
+                }
+            }
+            type is TdApi.ChatTypeSupergroup && type.isChannel ->
+                channelStop(chat, title, callback)
+            type is TdApi.ChatTypeSupergroup ->
+                verifySupergroup(chat, title, description, callback)
+            else -> callback(
+                Outcome(
+                    chat,
+                    "\"$title\" is not a group in Telegram, so topics " +
+                        "cannot work in it. It was not used as a group."
+                )
+            )
+        }
+    }
+
+    /** Proves supergroup GROUP (not channel), turns forum mode on. */
+    private fun verifySupergroup(
+        chat: TdApi.Chat,
+        title: String,
+        description: String,
+        callback: (Outcome) -> Unit
+    ) {
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+        when {
+            type == null -> callback(
+                Outcome(
+                    chat,
+                    "\"$title\" is not a supergroup group in Telegram, " +
+                        "so topics cannot work in it."
+                )
+            )
+            type.isChannel -> channelStop(chat, title, callback)
+            else -> {
+                val get = TdApi.GetSupergroup().apply {
+                    supergroupId = type.supergroupId
+                }
+                send(get) { result, error ->
+                    val supergroup = result as? TdApi.Supergroup
+                    when {
+                        supergroup == null -> callback(
+                            Outcome(
+                                chat,
+                                error ?: "Could not verify the " +
+                                    "\"$title\" group with Telegram."
+                            )
+                        )
+                        supergroup.isChannel ->
+                            channelStop(chat, title, callback)
+                        supergroup.isForum ->
+                            finishWithMarker(
+                                chat, title, description, callback
+                            )
+                        else -> {
+                            val toggle =
+                                TdApi.ToggleSupergroupIsForum().apply {
+                                    supergroupId = type.supergroupId
+                                    isForum = ForumGroupCreation.IS_FORUM
+                                    hasForumTabs =
+                                        ForumGroupCreation.HAS_FORUM_TABS
+                                    hasForumSidebar =
+                                        ForumGroupCreation.HAS_FORUM_SIDEBAR
+                                }
+                            send(toggle) { _, toggleError ->
+                                if (toggleError != null) {
+                                    callback(
+                                        Outcome(
+                                            chat,
+                                            "Telegram would not turn " +
+                                                "topics on for the " +
+                                                "\"$title\" group: " +
+                                                toggleError
+                                        )
+                                    )
+                                } else {
+                                    val recheck =
+                                        TdApi.GetSupergroup().apply {
+                                            supergroupId = type.supergroupId
+                                        }
+                                    send(recheck) { reResult, reError ->
+                                        val again =
+                                            reResult as? TdApi.Supergroup
+                                        when {
+                                            again == null -> callback(
+                                                Outcome(
+                                                    chat,
+                                                    reError
+                                                        ?: "Could not verify " +
+                                                        "the \"$title\" group " +
+                                                        "with Telegram."
+                                                )
+                                            )
+                                            again.isChannel ->
+                                                channelStop(
+                                                    chat, title, callback
+                                                )
+                                            again.isForum ->
+                                                finishWithMarker(
+                                                    chat, title,
+                                                    description, callback
+                                                )
+                                            else -> callback(
+                                                Outcome(
+                                                    chat,
+                                                    "\"$title\" is a group " +
+                                                        "but Telegram did " +
+                                                        "not turn topics " +
+                                                        "on for it."
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Group proven; write the marker, retrying once. */
+    private fun finishWithMarker(
+        chat: TdApi.Chat,
+        title: String,
+        description: String,
+        callback: (Outcome) -> Unit
+    ) {
+        setDescription(chat, description) { firstError ->
+            if (firstError == null) {
+                callback(Outcome(chat, null, verifiedForumGroup = true))
+            } else {
+                setDescription(chat, description) { secondError ->
+                    if (secondError == null) {
+                        callback(
+                            Outcome(chat, null, verifiedForumGroup = true)
+                        )
+                    } else {
+                        callback(
+                            Outcome(
+                                chat,
+                                "The \"$title\" forum group was " +
+                                    "created and verified, but its " +
+                                    "TeleCloud description marker could " +
+                                    "not be set: $secondError",
+                                verifiedForumGroup = true
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setDescription(
+        chat: TdApi.Chat,
+        description: String,
+        callback: (String?) -> Unit
+    ) {
+        val request = TdApi.SetChatDescription().apply {
+            chatId = chat.id
+            this.description = description
+        }
+        send(request) { _, error -> callback(error) }
+    }
+
+    /**
+     * A step proved a channel: hard stop, never label it a group.
+     * Deleted only when its whole history is proven to be service
+     * messages only; kept for migration otherwise.
+     */
+    private fun channelStop(
+        chat: TdApi.Chat,
+        title: String,
+        callback: (Outcome) -> Unit
+    ) {
+        send(
+            TdApi.GetChatHistory(chat.id, 0L, 0, 100, false)
+        ) { result, _ ->
+            val messages = (result as? TdApi.Messages)?.messages?.toList()
+            val provenEmpty = messages != null && messages.size < 100 &&
+                messages.all {
+                    it.content.javaClass.simpleName in
+                        TELEGRAM_SERVICE_MESSAGE_TYPES
+                }
+            if (!provenEmpty) {
+                callback(
+                    Outcome(
+                        chat,
+                        "Telegram reports \"$title\" as a channel, not " +
+                            "a group, so setup stopped before creating " +
+                            "any more rooms. The channel is kept for " +
+                            "migration; nothing was deleted.",
+                        provedChannel = true
+                    )
+                )
+            } else {
+                val delete = TdApi.DeleteChat().apply { chatId = chat.id }
+                send(delete) { _, deleteError ->
+                    if (deleteError == null) {
+                        callback(
+                            Outcome(
+                                null,
+                                "Telegram reports \"$title\" as a " +
+                                    "channel, not a group, so setup " +
+                                    "stopped. The channel held no " +
+                                    "files and was removed.",
+                                provedChannel = true,
+                                removedEmptyChannel = true
+                            )
+                        )
+                    } else {
+                        callback(
+                            Outcome(
+                                chat,
+                                "Telegram reports \"$title\" as a " +
+                                    "channel, not a group, so setup " +
+                                    "stopped. It held no files but " +
+                                    "Telegram would not delete it: " +
+                                    deleteError,
+                                provedChannel = true
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -602,30 +1031,7 @@ class TelegramStorage(
          * Hitting it keeps the channel and says so; a retry continues. */
         private const val MIGRATION_SCAN_CAP = 10_000
 
-        /** TDLib service-message content types, by class name. */
-        private val SERVICE_MESSAGE_TYPES = setOf(
-            "MessageChatAddMembers", "MessageChatDeleteMember",
-            "MessageChatChangeTitle", "MessageChatChangePhoto",
-            "MessageChatDeletePhoto", "MessageChatSetTheme",
-            "MessageChatSetBackground", "MessageChatJoinByLink",
-            "MessageChatJoinByRequest", "MessageChatUpgradeTo",
-            "MessageChatUpgradeFrom", "MessageSupergroupChatCreate",
-            "MessageBasicGroupChatCreate", "MessageForumTopicCreated",
-            "MessageForumTopicEdited", "MessageForumTopicIsClosedToggled",
-            "MessageForumTopicIsHiddenToggled", "MessagePinMessage",
-            "MessageScreenshotTaken", "MessageContactRegistered",
-            "MessageWebsiteConnected", "MessageCustomServiceAction",
-            "MessageGameScore", "MessagePaymentSuccessful",
-            "MessagePaymentSuccessfulBot", "MessageCall",
-            "MessageGroupCall", "MessageVideoChatStarted",
-            "MessageVideoChatEnded", "MessageVideoChatParticipantsInvited",
-            "MessageProximityAlertTriggered", "MessageSuggestProfilePhoto",
-            "MessageGiveawayCreated", "MessageGiveawayCompleted",
-            "MessageGiveawayWinners", "MessageBoostApply",
-            "MessageChatBoost", "MessageDirectMessagePriceChanged",
-            "MessagePaidMessagePriceChanged", "MessageChecklistTasksDone",
-            "MessageChecklistTasksAdded"
-        )
+        private val SERVICE_MESSAGE_TYPES = TELEGRAM_SERVICE_MESSAGE_TYPES
 
         @Volatile private var instance: TelegramStorage? = null
 
@@ -1891,90 +2297,60 @@ class TelegramStorage(
     /**
      * Verifies with Telegram that [chatId] really is a forum GROUP:
      * ChatTypeSupergroup.isChannel must be false and
-     * Supergroup.isForum must be true. A group created without topics
-     * gets forum mode turned on and is then re-checked. Callback error
-     * is null only on verified success; [provedChannel] in the second
-     * value is true when Telegram proved the chat is a channel, so the
-     * caller records it as a migration source instead of using it.
+     * Supergroup.isForum must be true. A basic group left by an
+     * interrupted creation is upgraded first (its chat id changes,
+     * so the verified id is returned); a group without topics gets
+     * forum mode turned on and is then re-checked. Callback error
+     * is null only on verified success; [provedChannel] is true
+     * when Telegram proved the chat is a channel, so the caller
+     * records it as a migration source instead of using it.
      */
     private fun verifyForumGroup(
         chatId: Long,
         title: String,
-        callback: (error: String?, provedChannel: Boolean) -> Unit
+        callback: (
+            error: String?,
+            provedChannel: Boolean,
+            verifiedChatId: Long
+        ) -> Unit
     ) {
         send(TdApi.GetChat(chatId)) { result, error ->
             val chat = result as? TdApi.Chat
-            val type = chat?.type as? TdApi.ChatTypeSupergroup
-            when {
-                chat == null -> callback(
-                    friendlyError(error ?: "Could not verify the $title group."), false
+            if (chat == null) {
+                callback(
+                    friendlyError(
+                        error ?: "Could not verify the $title group."
+                    ), false, 0L
                 )
-                type == null -> callback(
-                    "\"$title\" is not a supergroup group in Telegram, " +
-                        "so topics cannot work in it.", false
-                )
-                type.isChannel -> callback(
-                    "Telegram reports \"$title\" as a channel, not a group.", true
-                )
-                else -> {
-                    val get = TdApi.GetSupergroup().apply {
-                        supergroupId = type.supergroupId
-                    }
-                    send(get) { sgResult, sgError ->
-                        val supergroup = sgResult as? TdApi.Supergroup
-                        when {
-                            supergroup == null -> callback(
-                                friendlyError(
-                                    sgError ?: "Could not verify the $title group."
-                                ), false
-                            )
-                            supergroup.isChannel -> callback(
-                                "Telegram reports \"$title\" as a channel, " +
-                                    "not a group.", true
-                            )
-                            supergroup.isForum -> callback(null, false)
-                            else -> {
-                                // Older group without topics: turn forum
-                                // mode on, then verify again before use.
-                                val toggle = TdApi.ToggleSupergroupIsForum().apply {
-                                    supergroupId = type.supergroupId
-                                    isForum = true
-                                    hasForumTabs = false
-                                }
-                                send(toggle) { _, toggleError ->
-                                    if (toggleError != null) {
-                                        callback(friendlyError(toggleError), false)
-                                    } else {
-                                        val recheck = TdApi.GetSupergroup().apply {
-                                            supergroupId = type.supergroupId
-                                        }
-                                        send(recheck) { reResult, reError ->
-                                            val again = reResult as? TdApi.Supergroup
-                                            when {
-                                                again == null -> callback(
-                                                    friendlyError(
-                                                        reError ?: "Could not " +
-                                                            "verify the $title group."
-                                                    ), false
-                                                )
-                                                again.isChannel -> callback(
-                                                    "Telegram reports \"$title\" " +
-                                                        "as a channel, not a group.",
-                                                    true
-                                                )
-                                                again.isForum ->
-                                                    callback(null, false)
-                                                else -> callback(
-                                                    "\"$title\" is a group but " +
-                                                        "Telegram did not turn " +
-                                                        "topics on for it.", false
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            } else {
+                ForumGroupCreator { function, handler ->
+                    send(function, handler)
+                }.upgradeToForumGroup(
+                    chat, title,
+                    "Private TeleCloud storage room. " +
+                        "Files here belong to your account."
+                ) { outcome ->
+                    when {
+                        outcome.verifiedForumGroup &&
+                            outcome.chat != null ->
+                            // Marker-only failure still counts as a
+                            // verified group: mapping it prevents a
+                            // duplicate; the marker is rewritten on
+                            // the next setup pass through here.
+                            callback(null, false, outcome.chat.id)
+                        outcome.provedChannel -> callback(
+                            friendlyError(
+                                outcome.error
+                                    ?: "Telegram reports \"$title\" as " +
+                                    "a channel, not a group."
+                            ), true, 0L
+                        )
+                        else -> callback(
+                            friendlyError(
+                                outcome.error
+                                    ?: "Could not verify the $title group."
+                            ), false, 0L
+                        )
                     }
                 }
             }
@@ -1998,8 +2374,11 @@ class TelegramStorage(
         callback: (proven: Boolean?, error: String?) -> Unit
     ) {
         val type = chat.type as? TdApi.ChatTypeSupergroup
+        val basicType = chat.type as? TdApi.ChatTypeBasicGroup
         val userId = manager.currentUserIdOrZero
-        if (type == null || chat.title.trim() != title) {
+        if ((type == null && basicType == null) ||
+            chat.title.trim() != title
+        ) {
             callback(false, null)
             return
         }
@@ -2019,12 +2398,26 @@ class TelegramStorage(
                 member.status !is TdApi.ChatMemberStatusCreator ->
                     callback(false, null)
                 else -> {
-                    val get = TdApi.GetSupergroupFullInfo().apply {
-                        supergroupId = type.supergroupId
+                    // Marker check for supergroups and for basic
+                    // groups left by an interrupted creation alike.
+                    val get: TdApi.Function<*> = if (type != null) {
+                        TdApi.GetSupergroupFullInfo().apply {
+                            supergroupId = type.supergroupId
+                        }
+                    } else {
+                        TdApi.GetBasicGroupFullInfo().apply {
+                            basicGroupId = basicType!!.basicGroupId
+                        }
                     }
                     send(get) { infoResult, infoError ->
-                        val info = infoResult as? TdApi.SupergroupFullInfo
-                        if (info == null) {
+                        val description = when (infoResult) {
+                            is TdApi.SupergroupFullInfo ->
+                                infoResult.description
+                            is TdApi.BasicGroupFullInfo ->
+                                infoResult.description
+                            else -> null
+                        }
+                        if (description == null) {
                             callback(
                                 null,
                                 friendlyError(
@@ -2033,7 +2426,9 @@ class TelegramStorage(
                             )
                         } else {
                             callback(
-                                info.description.contains("TeleCloud", ignoreCase = true),
+                                description.contains(
+                                    "TeleCloud", ignoreCase = true
+                                ),
                                 null
                             )
                         }
@@ -2136,34 +2531,77 @@ class TelegramStorage(
                 return
             }
             onStatus("Creating the $title group")
-            createRoom(title) { created ->
-                when (created) {
-                    is StorageResult.Failure -> fail(created.message)
-                    is StorageResult.Success -> {
-                        val newChat = created.value
-                        val newId = newChat.id
-                        // Keep the cached index truthful so a later
-                        // room/retry in this process sees this chat
-                        // and never creates a duplicate of it.
-                        chatIndex?.let { cached ->
-                            if (cached.none { it.id == newId }) {
-                                chatIndex = cached + newChat
-                            }
+            createRoom(title) { outcome ->
+                val newChat = outcome.chat
+                if (newChat != null) {
+                    // Keep the cached index truthful so a later
+                    // room/retry in this process sees this chat
+                    // and never creates a duplicate of it.
+                    chatIndex?.let { cached ->
+                        if (cached.none { it.id == newChat.id }) {
+                            chatIndex = cached + newChat
                         }
-                        verifyForumGroup(newId, title) { verifyError, provedChannel ->
+                    }
+                }
+                when {
+                    outcome.provedChannel -> {
+                        // Hard stop: a channel is never used or
+                        // labelled as the group. A kept channel
+                        // becomes a migration source; a removed
+                        // empty one needs no migration.
+                        if (newChat != null) {
+                            addSource(newChat.id, wasMapped = true)
+                        }
+                        callback(
+                            StorageResult.Failure(
+                                (outcome.error
+                                    ?: "Telegram created a channel " +
+                                    "instead of a group for \"$title\".") +
+                                    " TeleCloud will retry automatically.",
+                                RoomOutcome(
+                                    0L, sources.values.toList(),
+                                    clearedIds.toList(),
+                                    createdChannel = true
+                                )
+                            )
+                        )
+                    }
+                    newChat == null -> fail(
+                        outcome.error
+                            ?: "Telegram did not return the new group."
+                    )
+                    outcome.error != null &&
+                        !outcome.verifiedForumGroup -> fail(
+                        outcome.error +
+                            " TeleCloud will retry automatically; the " +
+                            "group will be found by title and reused, " +
+                            "not duplicated."
+                    )
+                    else -> {
+                        if (outcome.error != null) {
+                            onStatus(outcome.error)
+                        }
+                        verifyForumGroup(newChat.id, title) {
+                                verifyError, provedChannel, verifiedId ->
                             when {
-                                verifyError == null -> succeed(newId, "created")
+                                verifyError == null ->
+                                    succeed(verifiedId, "created")
                                 provedChannel -> {
-                                    addSource(newId, wasMapped = true)
+                                    addSource(
+                                        newChat.id, wasMapped = true
+                                    )
                                     callback(
                                         StorageResult.Failure(
-                                            "Telegram created a channel " +
+                                            "Telegram reports a channel " +
                                                 "instead of a group for " +
-                                                "\"$title\", so setup stopped " +
-                                                "before creating any more " +
-                                                "rooms. Nothing was deleted; " +
-                                                "the channel is kept for " +
-                                                "migration. TeleCloud will retry automatically.",
+                                                "\"$title\", so setup " +
+                                                "stopped before creating " +
+                                                "any more rooms. The " +
+                                                "channel is kept for " +
+                                                "migration unless it was " +
+                                                "proven empty and removed. " +
+                                                "TeleCloud will retry " +
+                                                "automatically.",
                                             RoomOutcome(
                                                 0L, sources.values.toList(),
                                                 clearedIds.toList(),
@@ -2173,10 +2611,12 @@ class TelegramStorage(
                                     )
                                 }
                                 else -> fail(
-                                    "The $title group was created but could " +
-                                        "not be verified as a forum group: " +
-                                        verifyError + " TeleCloud will retry automatically; the " +
-                                        "group will be found by title and reused."
+                                    "The $title group was created but " +
+                                        "could not be verified as a " +
+                                        "forum group: " + verifyError +
+                                        " TeleCloud will retry " +
+                                        "automatically; the group will " +
+                                        "be found by title and reused."
                                 )
                             }
                         }
@@ -2260,10 +2700,24 @@ class TelegramStorage(
                 } else {
                     val candidateId = candidates[index++]
                     onStatus("Verifying the $title group in your Telegram")
-                    verifyForumGroup(candidateId, title) { verifyError, provedChannel ->
+                    verifyForumGroup(candidateId, title) {
+                            verifyError, provedChannel, verifiedId ->
                         when {
                             verifyError == null -> {
-                                verified.add(candidateId)
+                                // A basic-group candidate was
+                                // upgraded; its chat id changed.
+                                verified.add(
+                                    if (verifiedId != 0L) verifiedId
+                                    else candidateId
+                                )
+                                if (verifiedId != 0L &&
+                                    verifiedId != candidateId
+                                ) {
+                                    // Old basic-group id: the group
+                                    // lives under the new id now, so
+                                    // no pending record may keep it.
+                                    clearedIds.add(candidateId)
+                                }
                                 verifyNext()
                             }
                             provedChannel -> {
@@ -2317,11 +2771,13 @@ class TelegramStorage(
                             } else {
                                 val chat = exactTitle[scanIndex++]
                                 val type = chat.type as? TdApi.ChatTypeSupergroup
+                                val isBasic = chat.type is
+                                    TdApi.ChatTypeBasicGroup
                                 when {
-                                    type == null -> scanNext()
+                                    type == null && !isBasic -> scanNext()
                                     chat.id == existingChatId ||
                                         chat.id in provenCandidateIds -> {
-                                        if (!type.isChannel) {
+                                        if (type?.isChannel != true) {
                                             candidateChats[chat.id] = chat
                                         } else {
                                             addSource(chat.id, wasMapped = chat.id == existingChatId)
@@ -2364,7 +2820,7 @@ class TelegramStorage(
                                                 // adopted, migrated or deleted.
                                                 scanNext()
                                             }
-                                            type.isChannel -> {
+                                            type?.isChannel == true -> {
                                                 onStatus(
                                                     "Found an old \"$title\" channel. " +
                                                         "It will not be used as the " +
@@ -2405,9 +2861,14 @@ class TelegramStorage(
                     val chat = result as? TdApi.Chat
                     val type = chat?.type as? TdApi.ChatTypeSupergroup
                     when {
-                        chat != null && type != null && !type.isChannel -> {
-                            candidateChats[chatId] = chat
-                            provenCandidateIds.add(chatId)
+                        chat != null &&
+                            (chat.type is TdApi.ChatTypeBasicGroup ||
+                                (type != null && !type.isChannel)) -> {
+                            candidateChats[chat.id] = chat
+                            provenCandidateIds.add(chat.id)
+                            if (chat.id != chatId) {
+                                clearedIds.add(chatId)
+                            }
                             checkDirect()
                         }
                         chat != null && type != null && type.isChannel -> {
@@ -3048,41 +3509,25 @@ class TelegramStorage(
         }
     }
 
+    /**
+     * Creates one room as a verified private forum GROUP through
+     * [ForumGroupCreator]: basic group -> marker -> upgrade ->
+     * forum toggle -> marker. The direct supergroup-creation
+     * request (the channel path) is never used. Logo, default
+     * topic and the chat-folder tab are added by setup afterwards.
+     */
     private fun createRoom(
         title: String,
-        callback: (StorageResult<TdApi.Chat>) -> Unit
+        callback: (ForumGroupCreator.Outcome) -> Unit
     ) {
-        // ForumGroupCreation is the single source of truth for these
-        // flags: isChannel = false, isForum = true. NEVER pass them
-        // positionally: the pinned TDLib build created channels from
-        // the documented positional order on device (v0.4.5). Named
-        // field assignment on the no-arg constructor cannot swap.
-        // The caller verifies the result as a forum group before use
-        // and stops setup at once if a channel came back.
-        val args = ForumGroupCreation.args(
+        ForumGroupCreator { function, handler ->
+            send(function, handler)
+        }.create(
             title,
-            "Private TeleCloud storage room. Files here belong to your account."
+            "Private TeleCloud storage room. " +
+                "Files here belong to your account.",
+            callback
         )
-        val create = TdApi.CreateNewSupergroupChat().apply {
-            this.title = args.title
-            isForum = args.isForum
-            isChannel = args.isChannel
-            description = args.description
-            location = null
-            messageAutoDeleteTime = 0
-            forImport = false
-        }
-        send(create) { result, error ->
-            val chat = result as? TdApi.Chat
-            when {
-                chat != null -> callback(StorageResult.Success(chat))
-                else -> callback(
-                    StorageResult.Failure(
-                        friendlyError(error ?: "Telegram did not return the new group.")
-                    )
-                )
-            }
-        }
     }
 
     // ---------- old channel migration ----------

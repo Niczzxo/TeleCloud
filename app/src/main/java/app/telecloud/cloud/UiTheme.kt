@@ -199,7 +199,7 @@ val TcDarkGradient = Brush.verticalGradient(
 val TcScreenTopPadding = 18.dp
 
 /** Card corner radii from the UI file. */
-val TcCardRadius = 26.dp     // .card
+val TcCardRadius = 27.dp     // .card (computed 27px, v0.4.9 audit)
 val TcMockRadius = 24.dp     // .mockcard / file rows
 val TcTileRadius = 22.dp     // .devices .dev / result rows
 val TcDarkCardRadius = 27.dp // home dark card
@@ -1018,7 +1018,7 @@ fun SectionLabel(text: String) {
 
 // ----------------------------------------------------------------- cards
 
-/** Frosted glass card, 26dp radius, neumorphic dual shadow. Pressable
+/** Frosted glass card, 27dp radius, neumorphic dual shadow. Pressable
  *  when [onClick] is given (scale 0.965, inset well). */
 @Composable
 fun TcGlassCard(
@@ -1444,7 +1444,7 @@ fun TcSegmentedTabs(
 ) {
     val palette = tcCurrentPalette()
     Row(
-        modifier.height(46.dp)
+        modifier.height(48.dp)
             .tcGlassSurface(CircleShape, pressed = true, small = true)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1493,8 +1493,8 @@ fun TcSegmentedTabs(
     }
 }
 
-/** Search pill: 52dp glass-strong (UI file .searchpill final height
- *  52, padding 0 18, font 15.5 weight 500), dark slate icon. */
+/** Search pill: 52dp glass-strong (UI file .searchpill computed
+ *  height 52, padding 14 18, font 15 weight 500), dark slate icon. */
 @Composable
 fun TcSearchPill(
     text: String,
@@ -1523,7 +1523,7 @@ fun TcSearchPill(
         Text(
             text,
             color = if (placeholder) palette.muted else palette.ink,
-            fontSize = 15.5.sp, fontWeight = FontWeight.Medium,
+            fontSize = 15.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
     }
