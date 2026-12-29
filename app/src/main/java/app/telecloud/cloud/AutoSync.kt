@@ -761,9 +761,11 @@ private fun queryPending(
             val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
             val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val bucketIdx = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             while (cursor.moveToNext() && result.size < limit) {
                 val id = cursor.getLong(idIdx)
                 if ("${kind.keyPrefix}:$id" in done) continue
+                val bucket = if (bucketIdx >= 0) cursor.getString(bucketIdx) ?: "" else ""
                 val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
                     ?.takeIf { it.isNotBlank() }
                     ?: if (kind == MediaKind.PHOTO) "photo_$id.jpg" else "video_$id.mp4"
