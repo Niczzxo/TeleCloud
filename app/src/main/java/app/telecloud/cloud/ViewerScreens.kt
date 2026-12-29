@@ -17,7 +17,6 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import android.widget.Toast
 import android.view.SurfaceHolder
 import android.view.View
 import android.widget.VideoView
@@ -201,10 +200,10 @@ private fun uploadViewerItem(
 ) {
     val manager = TelegramClientHub.get(context)
     if (!manager.isAuthorized) {
-        Toast.makeText(context, "Connect Telegram first, then upload.", Toast.LENGTH_LONG).show()
+        TcToaster.show("Connect Telegram first, then upload.")
         return
     }
-    Toast.makeText(context, "Uploading to TeleCloud...", Toast.LENGTH_SHORT).show()
+    TcToaster.show("Uploading to TeleCloud...")
     scope.launch {
         val localPath = withContext(Dispatchers.IO) {
             runCatching {
@@ -218,13 +217,13 @@ private fun uploadViewerItem(
             }.getOrNull()
         }
         if (localPath == null) {
-            Toast.makeText(context, "Could not read this file for upload.", Toast.LENGTH_LONG).show()
+            TcToaster.show("Could not read this file for upload.")
             return@launch
         }
         val storage = TelegramStorage.get(context)
         storage.ensureStorage { ensured ->
             if (ensured is StorageResult.Failure) {
-                Toast.makeText(context, ensured.message, Toast.LENGTH_LONG).show()
+                TcToaster.show(ensured.message)
                 return@ensureStorage
             }
             storage.uploadAutoSorted(
@@ -238,20 +237,11 @@ private fun uploadViewerItem(
                 onComplete = { uploaded, failed ->
                     when {
                         uploaded.isNotEmpty() -> {
-                            Toast.makeText(
-                                context,
-                                "Uploaded to TeleCloud (original quality).",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            TcToaster.show("Uploaded to TeleCloud (original quality).")
                             onUploaded()
                         }
-                        failed.isNotEmpty() -> Toast.makeText(
-                            context, "Upload failed: ${failed.first().second}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        else -> Toast.makeText(
-                            context, "Upload did not finish.", Toast.LENGTH_LONG
-                        ).show()
+                        failed.isNotEmpty() -> TcToaster.show("Upload failed: ${failed.first().second}")
+                        else -> TcToaster.show("Upload did not finish.")
                     }
                 }
             )
@@ -266,9 +256,7 @@ private fun downloadViewerItem(
     item: ViewerMediaItem
 ) {
     if (Build.VERSION.SDK_INT < 29) {
-        Toast.makeText(
-            context, "Downloading needs Android 10 or newer.", Toast.LENGTH_LONG
-        ).show()
+        TcToaster.show("Downloading needs Android 10 or newer.")
         return
     }
     scope.launch {
@@ -295,11 +283,7 @@ private fun downloadViewerItem(
                 true
             }.getOrDefault(false)
         }
-        Toast.makeText(
-            context,
-            if (saved) "Saved to Downloads." else "Could not save this file.",
-            Toast.LENGTH_LONG
-        ).show()
+        TcToaster.show(if (saved) "Saved to Downloads." else "Could not save this file.")
     }
 }
 
@@ -484,12 +468,8 @@ fun PhotoViewerScreen(
                                 tint = if (starred) TcStarGold else null
                             ) {
                                 starred = MediaStars.toggle(context, currentItem.uri)
-                                Toast.makeText(
-                                    context,
-                                    if (starred) "Starred, find it in Library \u203a Starred"
-                                    else "Removed from Starred",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                TcToaster.show(if (starred) "Starred, find it in Library \u203a Starred"
+                                    else "Removed from Starred")
                             }
                             ViewerMoreRow(
                                 Icons.Default.Info, "File info",
@@ -1344,25 +1324,15 @@ fun VideoViewerScreen(
                 }.getOrNull()
             }
             when {
-                loaded == null -> Toast.makeText(
-                    context, "Could not read that subtitle file.", Toast.LENGTH_LONG
-                ).show()
-                loaded.second.isEmpty() -> Toast.makeText(
-                    context,
-                    "No subtitles found in that file. Use a .srt, .vtt or .ass file.",
-                    Toast.LENGTH_LONG
-                ).show()
+                loaded == null -> TcToaster.show("Could not read that subtitle file.")
+                loaded.second.isEmpty() -> TcToaster.show("No subtitles found in that file. Use a .srt, .vtt or .ass file.")
                 else -> {
                     loadedSubtitle = SubtitleTrack(loaded.first, loaded.second)
                     embeddedCueText = null
                     currentOnSettingsChange(
                         currentSettings.copy(subtitleTrack = loaded.first)
                     )
-                    Toast.makeText(
-                        context,
-                        "Subtitles loaded: ${loaded.first} (${loaded.second.size} lines)",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    TcToaster.show("Subtitles loaded: ${loaded.first} (${loaded.second.size} lines)")
                 }
             }
         }
@@ -1381,10 +1351,7 @@ fun VideoViewerScreen(
         runCatching { subtitlePicker.launch(arrayOf("*/*")) }
             .onFailure {
                 PipController.suppressAutoPip = false
-                Toast.makeText(
-                    context, "No file picker available on this device.",
-                    Toast.LENGTH_LONG
-                ).show()
+                TcToaster.show("No file picker available on this device.")
             }
     }
 
@@ -2220,11 +2187,7 @@ fun VideoViewerScreen(
                         val entered = act != null && PipController.enter(act)
                         if (!entered) {
                             onPictureInPicture()
-                            Toast.makeText(
-                                context,
-                                "Picture in picture is not available on this device.",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Picture in picture is not available on this device.")
                         }
                     }) {
                         Icon(
@@ -2241,10 +2204,17 @@ fun VideoViewerScreen(
                 }
 
         }
+        // Chrome signature: top slides up 14, seek down 10, bottom
+        // bar down 14 (HTML:2922-2924,3124), all .25s var(--ease);
+        // centre controls fade per HTML:2921 plus a slight .96
+        // scale settle as the unique touch. Tap toggle and the
+        // 3s/4s auto-hide above are unchanged.
         AnimatedVisibility(
             visible = videoChromeVisible,
-            enter = fadeIn(tween(250, easing = TcEase)),
-            exit = fadeOut(tween(250, easing = TcEase)),
+            enter = fadeIn(tween(250, easing = TcEase)) +
+                scaleIn(tween(250, easing = TcEase), initialScale = 0.96f),
+            exit = fadeOut(tween(250, easing = TcEase)) +
+                scaleOut(tween(250, easing = TcEase), targetScale = 0.96f),
             modifier = Modifier.align(Alignment.Center)
         ) {
                 Row(

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +23,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -204,7 +208,7 @@ fun CloudFoldersScreen(
         val wasOpen = vaultStage == 3
         vaultStage = 0
         if (wasOpen) {
-            Toast.makeText(context, "Vault locked", Toast.LENGTH_SHORT).show()
+            TcToaster.show("Vault locked")
         }
         onVaultClosed()
     }
@@ -252,9 +256,7 @@ fun CloudFoldersScreen(
             TelegramStorage.get(context)
                 .updateFolderTopicAppearance(folder.id, folder.name) { result ->
                     if (result is StorageResult.Failure) {
-                        Toast.makeText(
-                            context, result.message, Toast.LENGTH_LONG
-                        ).show()
+                        TcToaster.show(result.message)
                     }
                 }
         }
@@ -549,10 +551,7 @@ fun CloudFoldersScreen(
                                     .pressScaleClick(onClick = {
                                         homeRefreshTurns++
                                         onRefresh()
-                                        Toast.makeText(
-                                            context, "Refreshing cloud",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        TcToaster.show("Refreshing cloud")
                                     }),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -615,22 +614,14 @@ fun CloudFoldersScreen(
                     )
                     BlackCircleButton(Icons.Default.Sort, "Sort files", {
                         filesSortAscending = !filesSortAscending
-                        Toast.makeText(
-                            context,
-                            if (filesSortAscending) "Files sorted A-Z" else "Files sorted Z-A",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show(if (filesSortAscending) "Files sorted A-Z" else "Files sorted Z-A")
                     }, size = 38)
                     BlackCircleButton(
                         if (folderGridView) Icons.Default.ViewList else Icons.Default.GridView,
                         if (folderGridView) "List view" else "Grid view",
                         {
                             folderGridView = !folderGridView
-                            Toast.makeText(
-                                context,
-                                if (folderGridView) "Grid view" else "List view",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show(if (folderGridView) "Grid view" else "List view")
                         }, size = 38
                     )
                     Box {
@@ -1123,9 +1114,7 @@ fun CloudFoldersScreen(
                     onUnlocked = { key ->
                         vaultKey = key
                         vaultStage = 3
-                        Toast.makeText(
-                            context, "Vault unlocked", Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Vault unlocked")
                     }
                 )
             }
@@ -1178,29 +1167,21 @@ fun CloudFoldersScreen(
                     TelegramStorage.get(context).ensureFolderTopic(
                         folder.id, folder.name, category
                     ) { result ->
-                        Toast.makeText(
-                            context,
-                            when (result) {
-                                is StorageResult.Success ->
-                                    "Folder created in the $groupTitle group."
-                                is StorageResult.Failure ->
-                                    "Folder created, but its topic could " +
-                                        "not be created yet: ${result.message}"
-                            },
-                            Toast.LENGTH_LONG
-                        ).show()
+                        TcToaster.show(when (result) {
+is StorageResult.Success ->
+"Folder created in the $groupTitle group."
+is StorageResult.Failure ->
+"Folder created, but its topic could " +
+"not be created yet: ${result.message}"
+})
                     }
                 } else {
-                    Toast.makeText(
-                        context,
-                        if (groupTitle != null)
-                            "Folder created. Its topic will be created in the " +
-                                "$groupTitle group."
-                        else
-                            "Folder created. Its topic will be created in the group " +
-                                "matching the first file you upload into it.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show(if (groupTitle != null)
+"Folder created. Its topic will be created in the " +
+"$groupTitle group."
+else
+"Folder created. Its topic will be created in the group " +
+"matching the first file you upload into it.")
                 }
             }
         )
@@ -1220,9 +1201,7 @@ fun CloudFoldersScreen(
                     TelegramStorage.get(context)
                         .updateFolderTopicAppearance(folder.id, name) { result ->
                             if (result is StorageResult.Failure) {
-                                Toast.makeText(
-                                    context, result.message, Toast.LENGTH_LONG
-                                ).show()
+                                TcToaster.show(result.message)
                             }
                         }
                 }
@@ -1306,7 +1285,7 @@ private fun HomeSectionLabel(text: String, right: String? = null) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp,
+            text, fontWeight = FontWeight.Normal, fontSize = 18.sp,
             modifier = Modifier.weight(1f)
         )
         if (right != null) {
@@ -1418,12 +1397,37 @@ private fun FolderCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // HTML .fcard:active scale .965, transform .16s ease.
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cardPressed by cardInteraction.collectIsPressedAsState()
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val cardScale by animateFloatAsState(
+        if (cardPressed && animationsEnabled) 0.965f else 1f,
+        tween(if (animationsEnabled) 160 else 0, easing = TcEase),
+        label = "folderCardPress"
+    )
     Column(
         modifier.heightIn(min = 132.dp)
+            .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
             .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
+            // Glass signature: light catches the top edge, logo blue
+            // tint settles at the bottom (structure unchanged).
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    if (LocalTcDarkTheme.current) {
+                        listOf(Color.White.copy(alpha = 0.22f), TcBlue.copy(alpha = 0.14f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.65f), TcBlue.copy(alpha = 0.16f))
+                    }
+                ),
+                RoundedCornerShape(24.dp)
+            )
             // Tap opens the folder; long press opens its menu, where
             // Change colour picks this folder's own colour.
             .combinedClickable(
+                interactionSource = cardInteraction,
+                indication = null,
                 onClick = onOpen,
                 onLongClick = { menuOpen = true }
             ).padding(15.dp)
@@ -1435,7 +1439,26 @@ private fun FolderCard(
             )
             Spacer(Modifier.weight(1f))
             if (folder.starred) {
-                Icon(Icons.Default.Star, "Starred", tint = TcFolderYellow, modifier = Modifier.size(19.dp))
+                // Logo-accent microinteraction: the star springs in
+                // when a folder is starred.
+                val starPop = remember { Animatable(if (animationsEnabled) 0.4f else 1f) }
+                LaunchedEffect(folder.starred) {
+                    if (animationsEnabled) {
+                        starPop.animateTo(
+                            1f,
+                            spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Default.Star, "Starred", tint = TcFolderYellow,
+                    modifier = Modifier.size(19.dp).graphicsLayer {
+                        scaleX = starPop.value; scaleY = starPop.value
+                    }
+                )
             }
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
@@ -1536,7 +1559,18 @@ private fun CloudFileTile(
     Column(
         Modifier.height(178.dp)
             .tcGlassSurface(RoundedCornerShape(22.dp), strong = true)
-            .pressScaleClick(onClick = onOpen)
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    if (LocalTcDarkTheme.current) {
+                        listOf(Color.White.copy(alpha = 0.22f), TcBlue.copy(alpha = 0.14f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.65f), TcBlue.copy(alpha = 0.16f))
+                    }
+                ),
+                RoundedCornerShape(22.dp)
+            )
+            .pressScaleClick(pressedScale = 0.97f, onClick = onOpen)
             .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp)
     ) {
         Box(
@@ -1567,7 +1601,7 @@ private fun CloudFileTile(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            file.name, maxLines = 2, fontWeight = FontWeight.SemiBold,
+            file.name, maxLines = 2, fontWeight = FontWeight.Normal,
             fontSize = 14.5.sp, lineHeight = 17.5.sp,
             modifier = Modifier.padding(horizontal = 2.dp).heightIn(min = 35.dp)
         )
@@ -2289,7 +2323,7 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
         } else fadeIn(tween(0))
     ) {
         Box(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 40.dp),
+            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 40.dp),
             contentAlignment = Alignment.Center
         ) {
         Column(
@@ -2390,9 +2424,17 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    full && unlocking -> TcGreen
-                                    full -> TcInkNow
-                                    else -> Color.Transparent
+                                    full && unlocking -> Brush.linearGradient(
+                                        listOf(TcGreen, TcGreen)
+                                    )
+                                    // Logo-accent signature: filled dots
+                                    // carry the TeleCloud blue gradient.
+                                    full -> Brush.linearGradient(
+                                        listOf(Color(0xFF4A86E8), Color(0xFF2F6FE0))
+                                    )
+                                    else -> Brush.linearGradient(
+                                        listOf(Color.Transparent, Color.Transparent)
+                                    )
                                 }
                             )
                             .border(
@@ -2405,7 +2447,7 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
             }
             Spacer(Modifier.height(17.dp))
             val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back")
-            keys.chunked(3).forEach { row ->
+            keys.chunked(3).forEachIndexed { rowIndex, row ->
                 Row(
                     Modifier.graphicsLayer { alpha = padAlpha },
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2459,12 +2501,14 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                if (rowIndex < 3) Spacer(Modifier.height(12.dp))
             }
             if (hasPin && knownLength == 0 && pin.length >= 4 && !unlocking && !verifying) {
                 TextButton(onClick = { checkPin(pin) }) { Text("Unlock") }
             }
-            Spacer(Modifier.height(4.dp))
+            // HTML .cancel margin-top 16; TextButton carries its own
+            // top padding, so 6dp lands the label on that line.
+            Spacer(Modifier.height(6.dp))
             TextButton(
                 onClick = onCancel, enabled = !unlocking,
                 modifier = Modifier.graphicsLayer { alpha = padAlpha }
@@ -2543,9 +2587,7 @@ private fun VaultScreen(
         }
         entries = loaded
         if (failures > 0) {
-            Toast.makeText(
-                context, "Some vault files could not be encrypted yet.", Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show("Some vault files could not be encrypted yet.")
         }
     }
     DisposableEffect(Unit) {
@@ -2589,7 +2631,7 @@ private fun VaultScreen(
                 return@launch
             }
             if (opened == null) {
-                Toast.makeText(context, "Could not open this file.", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Could not open this file.")
                 return@launch
             }
             try {
@@ -2603,7 +2645,7 @@ private fun VaultScreen(
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 )
             } catch (_: Exception) {
-                Toast.makeText(context, "No app found to open this file.", Toast.LENGTH_SHORT).show()
+                TcToaster.show("No app found to open this file.")
             }
         }
     }
@@ -2658,12 +2700,8 @@ private fun VaultScreen(
                     loadVaultEntries(context, vaultDir, key).first
                 }
                 }
-                Toast.makeText(
-                    context,
-                    if (added > 0) "Added to Private Vault"
-                    else "No files could be added to the vault",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show(if (added > 0) "Added to Private Vault"
+else "No files could be added to the vault")
             }
         }
     }
@@ -3072,9 +3110,7 @@ fun VaultSettingsScreen(
                             changing = false
                             if (changed) {
                                 showChangePin = false
-                                Toast.makeText(
-                                    context, "Vault PIN changed", Toast.LENGTH_SHORT
-                                ).show()
+                                TcToaster.show("Vault PIN changed")
                             } else {
                                 changeError =
                                     "Current PIN is wrong, or the vault is not set up yet."

@@ -2,7 +2,6 @@ package app.telecloud.cloud
 
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -169,7 +168,7 @@ fun CloudOverviewScreen(
         scope.launch {
             delay(850)
             updatedLine = "Updated just now · ${files.size} files"
-            Toast.makeText(context, "Overview refreshed", Toast.LENGTH_SHORT).show()
+            TcToaster.show("Overview refreshed")
         }
     }
     val kindLabels = mapOf(
@@ -687,9 +686,7 @@ fun CloudRootScreen(
                         onClick = {
                             sortOpen = false
                             sortMostFiles = false
-                            Toast.makeText(
-                                context, "Cloud folders sorted", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Cloud folders sorted")
                         }
                     )
                     DropdownMenuItem(
@@ -697,9 +694,7 @@ fun CloudRootScreen(
                         onClick = {
                             sortOpen = false
                             sortMostFiles = true
-                            Toast.makeText(
-                                context, "Cloud folders sorted", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Cloud folders sorted")
                         }
                     )
                 }
@@ -709,11 +704,7 @@ fun CloudRootScreen(
                 "List or grid",
                 {
                     gridView = !gridView
-                    Toast.makeText(
-                        context,
-                        if (gridView) "Grid view" else "List view",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    TcToaster.show(if (gridView) "Grid view" else "List view")
                 },
                 size = 38
             )
@@ -1006,25 +997,17 @@ fun CloudRootScreen(
                     .categoryForFolderContext(chosenCategory)
                 if (telegramConnected && category != null) {
                     storage.ensureFolderTopic(folder.id, folder.name, category) { result ->
-                        Toast.makeText(
-                            context,
-                            when (result) {
-                                is StorageResult.Success ->
-                                    "Folder created in the ${category.roomTitle} group."
-                                is StorageResult.Failure ->
-                                    "Folder created, but its topic could " +
-                                        "not be created yet: ${result.message}"
-                            },
-                            Toast.LENGTH_LONG
-                        ).show()
+                        TcToaster.show(when (result) {
+is StorageResult.Success ->
+"Folder created in the ${category.roomTitle} group."
+is StorageResult.Failure ->
+"Folder created, but its topic could " +
+"not be created yet: ${result.message}"
+})
                     }
                 } else {
-                    Toast.makeText(
-                        context,
-                        "Folder created. Its topic will be created in the " +
-                            "${category?.roomTitle ?: "matching"} group.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show("Folder created. Its topic will be created in the " +
+"${category?.roomTitle ?: "matching"} group.")
                 }
             }
         )
@@ -1046,13 +1029,9 @@ fun CloudRootScreen(
                         autoSyncSheet = false
                         if (telegramConnected) {
                             ensureAutoSyncRunning(context)
-                            Toast.makeText(
-                                context, "Photo auto-sync started", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Photo auto-sync started")
                         } else {
-                            Toast.makeText(
-                                context, "Connect Telegram first", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Connect Telegram first")
                         }
                     }) { Text("Sync now") }
                     if (onOpenPhotosBackup != null) {
@@ -1066,12 +1045,8 @@ fun CloudRootScreen(
                         store2.enabled = !(row?.enabled ?: store2.enabled)
                         autoSyncSheet = false
                         reload++
-                        Toast.makeText(
-                            context,
-                            if (store2.enabled) "Photo auto-sync on"
-                            else "Photo auto-sync off",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show(if (store2.enabled) "Photo auto-sync on"
+else "Photo auto-sync off")
                     }) {
                         Text(
                             if (row?.enabled == true) "Turn auto-sync off"
@@ -1120,7 +1095,18 @@ private fun CloudRootFolderCard(
 ) {
     Column(
         modifier.tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
-            .pressScaleClick(onClick = onOpen)
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    if (LocalTcDarkTheme.current) {
+                        listOf(Color.White.copy(alpha = 0.22f), TcBlue.copy(alpha = 0.14f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.65f), TcBlue.copy(alpha = 0.16f))
+                    }
+                ),
+                RoundedCornerShape(24.dp)
+            )
+            .pressScaleClick(pressedScale = 0.965f, onClick = onOpen)
             .padding(15.dp)
     ) {
         Icon(
@@ -1857,9 +1843,7 @@ fun CloudGalleryScreen(
         galleryRefreshTurns++
         galleryScope.launch {
             delay(850)
-            Toast.makeText(
-                galleryContext, "Cloud gallery refreshed", Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show("Cloud gallery refreshed")
         }
     }
     val media = state.cloudFiles.filter {
@@ -2110,10 +2094,10 @@ private fun CloudPhotoViewer(
                         }
                         context.startActivity(Intent.createChooser(send, "Share file"))
                     } catch (_: Exception) {
-                        Toast.makeText(context, "This file cannot be shared yet.", Toast.LENGTH_SHORT).show()
+                        TcToaster.show("This file cannot be shared yet.")
                     }
                 } else {
-                    Toast.makeText(context, "Download the file first, then share it.", Toast.LENGTH_SHORT).show()
+                    TcToaster.show("Download the file first, then share it.")
                     onDownload(file.fileId)
                 }
             }

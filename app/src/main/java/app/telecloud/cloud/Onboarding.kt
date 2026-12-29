@@ -3,7 +3,6 @@ package app.telecloud.cloud
 import android.Manifest
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -123,12 +122,11 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        Toast.makeText(
-            context,
-            if (results.values.any { it }) "Storage access allowed"
-            else "Access denied, you can allow it later in Settings",
-            Toast.LENGTH_SHORT
-        ).show()
+        if (results.values.any { it }) {
+            TcToaster.success("Storage access allowed")
+        } else {
+            TcToaster.error("Access denied, you can allow it later in Settings")
+        }
         markOnboardingDone(context)
         onFinished()
     }
@@ -178,11 +176,9 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
                                 CircleShape,
                                 {
                                     if (page < 4) goTo(4) else {
-                                        Toast.makeText(
-                                            context,
-                                            "Skipped, allow access anytime in Settings",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        TcToaster.show(
+                                            "Skipped, allow access anytime in Settings"
+                                        )
                                         finish()
                                     }
                                 },
@@ -920,12 +916,10 @@ private fun SearchPage(animationsEnabled: Boolean) {
                 selectedIndex = manualChip ?: if (effectivePhase == 3) 1 else 0,
                 onSelect = {
                     manualChip = it
-                    Toast.makeText(
-                        context,
+                    TcToaster.show(
                         listOf("All", "Photos", "Docs", "Videos")[it] +
-                            " filter (onboarding demo)",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                            " filter (onboarding demo)"
+                    )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 height = 36.dp, gap = 6.dp, fontSize = 13, fontSizeSp = 13.5f,

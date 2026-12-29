@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -172,10 +171,7 @@ class MusicController(private val appContext: Context) : PlaybackClient {
                         sleepAtEndOfSong -> {
                             sleepAtEndOfSong = false
                             this@MusicController.isPlaying = false
-                            Toast.makeText(
-                                appContext, "Sleep timer: playback stopped",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Sleep timer: playback stopped")
                             PlaybackHub.refresh()
                         }
                         repeatMode == 2 -> { it.seekTo(0); it.start() }
@@ -297,7 +293,7 @@ class MusicController(private val appContext: Context) : PlaybackClient {
                 player?.pause(); isPlaying = false; sleepMinutes = 0
                 handler.removeCallbacks(positionTicker)
                 PlaybackHub.refresh()
-                Toast.makeText(appContext, "Sleep timer: playback paused", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Sleep timer: playback paused")
             }
             sleepRunnable = r
             handler.postDelayed(r, minutes * 60_000L)
@@ -631,9 +627,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                     ).forEach { (option, label) ->
                         TcSheetRow(label, selected = sortBy == option) {
                             sortBy = option; sortMenu = false
-                            Toast.makeText(
-                                context, "Songs sorted", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Songs sorted")
                         }
                     }
                 }
@@ -956,11 +950,11 @@ androidx.compose.ui.text.buildAnnotatedString {
                                                 }
                                                 TcSheetRow("Play next", "After the current song") {
                                                     menu = false; controller.playNext(song)
-                                                    Toast.makeText(context, "Playing next", Toast.LENGTH_SHORT).show()
+                                                    TcToaster.show("Playing next")
                                                 }
                                                 TcSheetRow("Add to queue") {
                                                     menu = false; controller.addToQueue(song)
-                                                    Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                                                    TcToaster.show("Added to queue")
                                                 }
                                                 TcSheetRow(
                                                     if (song.id in favourites) "Remove favourite" else "Favourite"
@@ -969,11 +963,7 @@ androidx.compose.ui.text.buildAnnotatedString {
                                                     val adding = song.id !in favourites
                                                     favourites = if (adding) favourites + song.id else favourites - song.id
                                                     prefs.saveFavourites(favourites)
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (adding) "Added to favourites" else "Removed from favourites",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                                    TcToaster.show(if (adding) "Added to favourites" else "Removed from favourites")
                                                 }
                                                 TcSheetRow("Add to playlist") {
                                                     menu = false; playlistTarget = song
@@ -1029,7 +1019,7 @@ androidx.compose.ui.text.buildAnnotatedString {
                             updated[name] = ((updated[name].orEmpty()) + song.id).distinct()
                             playlists = updated; prefs.savePlaylists(updated)
                             playlistTarget = null
-                            Toast.makeText(context, "Added to $name", Toast.LENGTH_SHORT).show()
+                            TcToaster.show("Added to $name")
                         }) { Text(name) }
                     }
                     OutlinedTextField(
@@ -1132,6 +1122,17 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
         if (entered || !animationsEnabled) 1f else 0f,
         tween(if (animationsEnabled) 400 else 0, easing = TcMiniEase), label = "miniFade"
     )
+    // Computed final cascade (HTML:349-358,692,710,1617,1808,2582):
+    // height 63 (pad 10 + cover 43), radius 22, pad 10/12, gap 12,
+    // cover 43 r13, title 16/400 lh1.12, small 14.5, mbtn 40, icon 22,
+    // prog inset 14 bottom 5 h3, dark-glass + blur 14 saturate 1.5.
+    val palette = tcCurrentPalette()
+    // Unique signature inside the HTML structure: logo-blue accent
+    // ring on the cover + play icon spring while playing.
+    val coverRingAlpha by animateFloatAsState(
+        if (controller.isPlaying) 0.85f else 0f,
+        tween(if (animationsEnabled) 250 else 0, easing = TcEase), label = "miniCoverRing"
+    )
     val progress = if (controller.durationMs > 0) {
         (controller.positionMs.toFloat() / controller.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -1140,7 +1141,7 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
             .graphicsLayer { translationY = entryOffset; alpha = entryAlpha }
             .shadow(18.dp, RoundedCornerShape(22.dp), clip = false)
             .clip(RoundedCornerShape(22.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+            .border(1.dp, palette.darkLine, RoundedCornerShape(22.dp))
             .pressScaleClick(onClick = onOpen)
     ) {
         // True backdrop blur of the screen scrolling underneath,
@@ -1152,10 +1153,7 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
         // Cover, text and buttons are later siblings, never blurred.
         TcBackdropBlurLayer(
             shape = RoundedCornerShape(22.dp),
-            fillColors = listOf(
-                Color(0xFF303D4E).copy(alpha = 0.80f),
-                Color(0xFF111720).copy(alpha = 0.86f)
-            ),
+            fillColors = palette.darkGlass,
             fallbackFillColors = listOf(
                 Color(0xFF181F29).copy(alpha = 0.97f),
                 Color(0xFF181F29).copy(alpha = 0.97f)
@@ -1170,12 +1168,18 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Cover is part of the tap target that opens Now Playing
-            AlbumArt(song.albumId, 43, corner = 13)
+            Box(
+                Modifier.size(43.dp).clip(RoundedCornerShape(13.dp))
+                    .border(
+                        1.5.dp, TcBlue.copy(alpha = coverRingAlpha),
+                        RoundedCornerShape(13.dp)
+                    )
+            ) { AlbumArt(song.albumId, 43, corner = 13) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    song.title, color = Color.White, fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp, maxLines = 1
+                    song.title, color = Color.White, fontWeight = FontWeight.Normal,
+                    fontSize = 16.sp, lineHeight = 17.92.sp, maxLines = 1
                 )
                 Text(
                     song.artist,
@@ -1185,7 +1189,8 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
             }
             MiniGlassButton(
                 if (controller.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                if (controller.isPlaying) "Pause" else "Play"
+                if (controller.isPlaying) "Pause" else "Play",
+                accent = controller.isPlaying
             ) { controller.toggle() }
             Spacer(Modifier.width(12.dp))
             MiniGlassButton(Icons.Default.SkipNext, "Next") { controller.next() }
@@ -1198,7 +1203,11 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
         ) {
             Box(
                 Modifier.fillMaxWidth(progress).height(3.dp).clip(CircleShape)
-                    .background(TcPauseBlue)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(TcPauseBlue, Color(0xFF2F9BE8))
+                        )
+                    )
             )
         }
     }
@@ -1208,15 +1217,39 @@ fun MiniPlayer(controller: MusicController, onOpen: () -> Unit, modifier: Modifi
 private fun MiniGlassButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
+    accent: Boolean = false,
     onClick: () -> Unit
 ) {
+    // Unique microinteraction: logo-blue glass tint + icon spring
+    // scale on the play/pause toggle; geometry stays HTML 40/22.
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val bg by animateColorAsState(
+        if (accent) TcBlue.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.10f),
+        tween(if (animationsEnabled) 250 else 0, easing = TcEase), label = "miniBtnBg"
+    )
+    val ring by animateColorAsState(
+        if (accent) TcBlue.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+        tween(if (animationsEnabled) 250 else 0, easing = TcEase), label = "miniBtnRing"
+    )
+    val iconScale by animateFloatAsState(
+        if (accent) 1.08f else 1f,
+        tween(if (animationsEnabled) 250 else 0, easing = TcSpringEasing),
+        label = "miniBtnIcon"
+    )
     Box(
         Modifier.size(40.dp).clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .background(bg)
+            .border(1.dp, ring, CircleShape)
             .pressScaleClick(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, description, tint = Color.White, modifier = Modifier.size(22.dp)) }
+    ) {
+        Icon(
+            icon, description, tint = Color.White,
+            modifier = Modifier.size(22.dp).graphicsLayer {
+                scaleX = iconScale; scaleY = iconScale
+            }
+        )
+    }
 }
 
 @Composable
@@ -1397,11 +1430,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                 glass = npGlass, border = npGlassBorder
             ) {
                 controller.shuffle = !controller.shuffle
-                Toast.makeText(
-                    context,
-                    if (controller.shuffle) "Shuffle on" else "Shuffle off",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show(if (controller.shuffle) "Shuffle on" else "Shuffle off")
             }
             NpGlassButton(
                 Icons.Default.SkipPrevious, "Previous", tint = npControlTint,
@@ -1445,15 +1474,11 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                 glass = npGlass, border = npGlassBorder
             ) {
                 controller.repeatMode = (controller.repeatMode + 1) % 3
-                Toast.makeText(
-                    context,
-                    when (controller.repeatMode) {
+                TcToaster.show(when (controller.repeatMode) {
                         1 -> "Repeat queue"
                         2 -> "Repeat this song"
                         else -> "Repeat off"
-                    },
-                    Toast.LENGTH_SHORT
-                ).show()
+                    })
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -1472,10 +1497,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                         val next = speeds[(speeds.indexOf(controller.speed) + 1) % speeds.size]
                         controller.applySpeed(next)
                         playerSettings = playerSettings.copy(speed = next)
-                        Toast.makeText(
-                            context, "Playback speed ${formatSpeed(next)}×",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Playback speed ${formatSpeed(next)}×")
                     }),
                 contentAlignment = Alignment.Center
             ) {
@@ -1597,7 +1619,7 @@ fun NowPlayingScreen(controller: MusicController, onClose: () -> Unit) {
                             updated[name] = ((updated[name].orEmpty()) + song.id).distinct()
                             playlists = updated; prefs.savePlaylists(updated)
                             showAddPlaylist = false
-                            Toast.makeText(context, "Added to $name", Toast.LENGTH_SHORT).show()
+                            TcToaster.show("Added to $name")
                         }) { Text(name) }
                     }
                     OutlinedTextField(

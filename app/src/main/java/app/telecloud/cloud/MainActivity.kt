@@ -17,7 +17,6 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,13 +79,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
@@ -306,6 +308,65 @@ private fun SecurityWarning(boldPart: String, rest: String) {
             color = if (dark) Color(0xFFFDE9C8) else Color(0xFF7C4A03),
             fontSize = 15.sp, lineHeight = 22.sp
         )
+    }
+}
+
+/**
+ * HTML .seclabel variants (computed cascade in the UI file):
+ * Generic (cloud/vault/overview) h3 18/800, margin 18/2/10;
+ * Home (Library/On this device) h3 18/400, margin 20/2/10;
+ * Tools/Storage h3 15.5/400 muted, margin 20/2/10.
+ * Count span 14/600 faint, action button 14.5/600 muted, gap 8,
+ * baseline aligned. UiTheme SectionLabel(text) is generic-only
+ * with no count/action slot, so this local wrapper carries the
+ * variants for MainActivity screens; Home/Tools labels live in
+ * CloudFolders.kt/ToolsScreen.kt and need the same variant there.
+ */
+private enum class TcSectionLabelVariant { Generic, Home, Tools }
+
+@Composable
+private fun MainSectionLabel(
+    text: String,
+    count: String? = null,
+    variant: TcSectionLabelVariant = TcSectionLabelVariant.Generic,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val topMargin = if (variant == TcSectionLabelVariant.Generic) 18.dp else 20.dp
+    Row(
+        Modifier.fillMaxWidth().padding(start = 2.dp, top = topMargin, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text,
+            color = if (variant == TcSectionLabelVariant.Tools) TcMutedNow else TcInkNow,
+            fontSize = if (variant == TcSectionLabelVariant.Tools) 15.5.sp else 18.sp,
+            fontWeight = if (variant == TcSectionLabelVariant.Generic) {
+                FontWeight.ExtraBold
+            } else FontWeight.Normal,
+            letterSpacing = 0.18.sp,
+            modifier = Modifier.alignByBaseline()
+        )
+        if (count != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                count, color = TcFaintNow, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.alignByBaseline()
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (actionLabel != null && onAction != null) {
+            Text(
+                actionLabel, color = TcMutedNow, fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { onAction() }
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .alignByBaseline()
+            )
+        }
+        trailing?.invoke()
     }
 }
 
@@ -982,7 +1043,7 @@ private fun TeleCloudApp() {
             context.startActivity(intent)
         } catch (_: Exception) {
             storageError = "No app found to open this file."
-            Toast.makeText(context, "No app found to open this file.", Toast.LENGTH_SHORT).show()
+            TcToaster.show("No app found to open this file.")
         }
     }
 
@@ -1020,16 +1081,11 @@ private fun TeleCloudApp() {
                 }
                 context.startActivity(intent)
             } catch (_: Exception) {
-                Toast.makeText(
-                    context, "No app found to open this file.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show("No app found to open this file.")
             }
         } else {
             telegramManager.downloadCloudFile(file.fileId)
-            Toast.makeText(
-                context, "Downloading ${file.name}", Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show("Downloading ${file.name}")
         }
     }
 
@@ -1055,11 +1111,7 @@ private fun TeleCloudApp() {
         if (child == null && root != null &&
             root.name?.let { name -> aliases.none { it.equals(name, true) } } != false
         ) {
-            Toast.makeText(
-                context,
-                "$folderName folder was not found in the chosen folder.",
-                Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show("$folderName folder was not found in the chosen folder.")
         }
         selected = Tab.Files
         libraryPage = null
@@ -1149,24 +1201,37 @@ private fun TeleCloudApp() {
     ) {
         CompositionLocalProvider(
             LocalTcAnimationsEnabled provides animationsEnabled,
-            LocalTcBackdropState provides remember { TcBackdropState() },
             LocalTcBackStack provides tcBackStack,
             LocalTcDarkTheme provides systemDark,
             LocalTextStyle provides TextStyle(fontFamily = TcFontFamily)
         ) {
+        // One backdrop state for the window: nav/toast blur the
+        // tcBackdropSource content under them, never themselves.
+        TcBackdropProvider {
         TeleCloudBackground {
         Box(Modifier.fillMaxSize()) {
             TeleCloudUpdateHost()
             if (showOnboarding) {
-                OnboardingScreen(animationsEnabled = animationsEnabled) { showOnboarding = false }
+                Box(Modifier.fillMaxSize().tcBackdropSource()) {
+                    OnboardingScreen(animationsEnabled = animationsEnabled) {
+                        showOnboarding = false
+                    }
+                }
             } else if (nowPlayingOpen) {
-                NowPlayingScreen(controller = musicController, onClose = { nowPlayingOpen = false })
+                Box(Modifier.fillMaxSize().tcBackdropSource()) {
+                    NowPlayingScreen(
+                        controller = musicController,
+                        onClose = { nowPlayingOpen = false }
+                    )
+                }
             } else {
                 // Bottom nav overlays content (UI file absolute nav,
                 // final margins 12dp, HTML:1610); screens carry the
                 // 112dp bottom padding that clears it.
-                Box(Modifier.fillMaxSize().tcBackdropSource()) {
-                    Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
+                    // Backdrop source = screen content only; the
+                    // floating nav below is a sibling outside it.
+                    Box(Modifier.fillMaxSize().tcBackdropSource()) {
                         val route = when {
                             settingsOpen -> "Settings"
                             overviewOpen -> "Overview"
@@ -1305,11 +1370,7 @@ private fun TeleCloudApp() {
                                     store.paused = false
                                     store.baselineSec = 0
                                     ensureAutoSyncRunning(context)
-                                    Toast.makeText(
-                                        context,
-                                        "Backing up photos to Telegram in batches. Duplicates are skipped.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    TcToaster.show("Backing up photos to Telegram in batches. Duplicates are skipped.")
                                 }
                             )
                             currentRoute == "CloudGallery" -> CloudGalleryScreen(
@@ -1517,10 +1578,7 @@ private fun TeleCloudApp() {
                                                     } catch (_: Exception) { }
                                                 }
                                                 if (prepared.isNotEmpty()) startCloudUpload(prepared)
-                                                else Toast.makeText(
-                                                    context, "Could not read the selected files.",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                else TcToaster.show("Could not read the selected files.")
                                             }
                                         }
                                     )
@@ -1849,6 +1907,11 @@ private fun TeleCloudApp() {
                     animationsEnabled = animationsEnabled
                 ) { showSplash = false }
             }
+            // HTML .toast pill overlay: topmost in the root Box,
+            // above content/nav/onboarding, outside the backdrop
+            // source, inside backdrop+dark+animations providers.
+            TcToastHost()
+        }
         }
         }
         }
@@ -2143,11 +2206,7 @@ private fun DeviceFileActionsSheet(
                     "Shows in Library › Starred"
                 ) {
                     starred = MediaStars.toggle(context, document.uri)
-                    Toast.makeText(
-                        context,
-                        if (starred) "Starred" else "Star removed",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    TcToaster.show(if (starred) "Starred" else "Star removed")
                     onDismiss()
                 }
             }
@@ -2164,9 +2223,7 @@ private fun DeviceFileActionsSheet(
                     onDismiss()
                     if (telegramConnected) onUpload(listOf(document))
                     else {
-                        Toast.makeText(
-                            context, "Connect Telegram first", Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Connect Telegram first")
                         onConnectTelegram()
                     }
                 }
@@ -2226,13 +2283,9 @@ private fun DeviceFileActionsSheet(
                                         try { document.renameTo(value) }
                                         catch (_: Exception) { false }
                                     }
-                                    Toast.makeText(
-                                        context,
-                                        if (renamed) "Renamed to $value"
+                                    TcToaster.show(if (renamed) "Renamed to $value"
                                         else "Could not rename this " +
-                                            (if (isFolder) "folder." else "file."),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                            (if (isFolder) "folder." else "file."))
                                     if (renamed) onChanged()
                                 }
                             }
@@ -2272,14 +2325,10 @@ private fun DeviceFileActionsSheet(
                         else "Could not delete this " +
                             (if (isFolder) "folder." else "file.")
                     }
-                    Toast.makeText(
-                        context,
-                        error ?: if (!isFolder && recycleOn) {
+                    TcToaster.show(error ?: if (!isFolder && recycleOn) {
                             "$name moved to recycle bin"
                         } else "$name deleted permanently" +
-                            if (recycleOn) "" else " (recycle bin is off)",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                            if (recycleOn) "" else " (recycle bin is off)")
                     if (error == null) onChanged()
                 }
                 onDismiss()
@@ -2348,11 +2397,7 @@ private fun CloudFileActionsSheet(
                     true
                 }
                 starPrefs.edit().putStringSet("starred", current).apply()
-                Toast.makeText(
-                    context,
-                    if (starred) "Starred" else "Star removed",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show(if (starred) "Starred" else "Star removed")
                 onDismiss()
             }
             HorizontalDivider(color = TcDividerNow)
@@ -2640,11 +2685,7 @@ private fun LocalFilesScreen(
                     Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                 )
             } catch (_: Exception) {
-                Toast.makeText(
-                    context,
-                    "Open Settings › Apps › TeleCloud › All files access.",
-                    Toast.LENGTH_LONG
-                ).show()
+                TcToaster.show("Open Settings › Apps › TeleCloud › All files access.")
             }
         }
     }
@@ -3052,11 +3093,7 @@ private fun LocalFilesScreen(
                                 sortMode = mode
                                 sortAscending = defaultAscending
                             }
-                            Toast.makeText(
-                                context,
-                                "Sorted by " + label + if (reversed) " (reversed)" else "",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Sorted by " + label + if (reversed) " (reversed)" else "")
                             sheetScope.launch {
                                 delay(560)
                                 showSortSheet = false
@@ -3249,6 +3286,18 @@ private fun SearchFilesScreen(
             (chip == "All" || fileKindOf(file.name, false).label == chip)
     }
     val idle = query.isBlank() && chip == "All"
+    // TeleCloud signature touch: the search pill wakes up in
+    // logo blue while a query is live (icon, cursor, hairline
+    // ring), easing back to faint when cleared. Layout unchanged.
+    val searchAccent by animateColorAsState(
+        if (query.isNotBlank()) TcBlue else TcFaintNow,
+        tween(240, easing = TcEase), label = "searchAccent"
+    )
+    val searchRing by animateColorAsState(
+        if (query.isNotBlank()) TcBlue.copy(alpha = 0.38f)
+        else Color.Transparent,
+        tween(240, easing = TcEase), label = "searchRing"
+    )
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 112.dp)) {
         Row(
@@ -3263,11 +3312,12 @@ private fun SearchFilesScreen(
             Row(
                 Modifier.weight(1f).height(52.dp)
                     .clip(CircleShape).background(TcCardNow)
+                    .border(1.dp, searchRing, CircleShape)
                     .padding(start = 17.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    Icons.Default.Search, null, tint = TcFaintNow,
+                    Icons.Default.Search, null, tint = searchAccent,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(Modifier.width(11.dp))
@@ -3278,7 +3328,7 @@ private fun SearchFilesScreen(
                         color = TcInkNow, fontSize = 16.sp,
                         fontWeight = FontWeight.Medium
                     ),
-                    cursorBrush = SolidColor(TcInkNow),
+                    cursorBrush = SolidColor(searchAccent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
@@ -4044,10 +4094,7 @@ private fun ConnectTelegramScreen(
                                     failedCode = null
                                     onLoginCodeChange(digits)
                                 } else {
-                                    Toast.makeText(
-                                        context, "No code found on the clipboard.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    TcToaster.show("No code found on the clipboard.")
                                 }
                             },
                             enabled = !checking && !otpVerified
@@ -5160,9 +5207,7 @@ private fun SavedMessagesScreen(
 
     fun deleteFile(chatId: Long, file: TelegramCloudFile, inSaved: Boolean) {
         if (chatId == 0L) {
-            Toast.makeText(
-                context, "That chat is not available.", Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show("That chat is not available.")
             return
         }
         storage.deleteMessages(chatId, listOf(file.messageId)) { result ->
@@ -5171,9 +5216,7 @@ private fun SavedMessagesScreen(
                     if (inSaved) loadSaved(0L)
                     else detail?.let { loadDetail(it, 0L) }
                 }
-                is StorageResult.Failure -> Toast.makeText(
-                    context, result.message, Toast.LENGTH_LONG
-                ).show()
+                is StorageResult.Failure -> TcToaster.show(result.message)
             }
         }
     }
@@ -5189,7 +5232,7 @@ private fun SavedMessagesScreen(
         }
         storage.updateFolderTopicAppearance(folder.id, folder.name) { result ->
             if (result is StorageResult.Failure) {
-                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                TcToaster.show(result.message)
             }
         }
     }
@@ -5830,24 +5873,10 @@ private fun SavedMessagesScreen(
 
         if (detail == null) {
             // TeleCloud groups: exactly the 6 category groups.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "TeleCloud groups", color = TcInkNow, fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("6", color = TcFaintNow, fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "Overview", color = TcInkNow, fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onOpenOverview() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
+            MainSectionLabel(
+                "TeleCloud groups", count = "6",
+                actionLabel = "Overview", onAction = onOpenOverview
+            )
             val groupRows = StorageCategory.entries.map { category ->
                 Triple(
                     category.name, category.roomTitle,
@@ -5905,17 +5934,7 @@ private fun SavedMessagesScreen(
 
             // Your folders: TeleCloud folders only, each with its
             // own colour. Long press or the menu changes the colour.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Your folders", color = TcInkNow, fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("${topFolders.size}", color = TcFaintNow, fontSize = 16.sp)
-            }
+            MainSectionLabel("Your folders", count = "${topFolders.size}")
             if (topFolders.isEmpty()) {
                 WhiteCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
@@ -6020,17 +6039,7 @@ private fun SavedMessagesScreen(
 
             // Telegram linked chats: his other chats, clearly
             // separate from TeleCloud structure, never folder cards.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Telegram linked chats", color = TcInkNow, fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("${linkedChats.size}", color = TcFaintNow, fontSize = 16.sp)
-            }
+            MainSectionLabel("Telegram linked chats", count = "${linkedChats.size}")
             Text(
                 "Your other Telegram groups and channels. These are not " +
                     "TeleCloud folders.",
@@ -6107,11 +6116,7 @@ private fun SavedMessagesScreen(
             // UI file Cloud root: "Saved Messages" section label,
             // then one card holding the Saved Messages row and the
             // Photo auto-sync row (paleic sq, chevron right).
-            Text(
-                "Saved Messages", color = TcInkNow, fontSize = 18.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(start = 2.dp, top = 20.dp, bottom = 10.dp)
-            )
+            MainSectionLabel("Saved Messages")
             WhiteCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Row(
@@ -6197,18 +6202,7 @@ private fun SavedMessagesScreen(
             }
         } else {
             if (subFolders.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Subfolders", color = TcInkNow, fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("${subFolders.size}", color = TcFaintNow, fontSize = 16.sp)
-                }
+                MainSectionLabel("Subfolders", count = "${subFolders.size}")
                 val rows = (subFolders.size + 1) / 2
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -6246,17 +6240,7 @@ private fun SavedMessagesScreen(
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Files", color = TcInkNow, fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("${detailFiles.size}", color = TcFaintNow, fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
+            MainSectionLabel("Files", count = "${detailFiles.size}") {
                 IconButton(
                     onClick = { detail?.let { loadDetail(it, 0L) } },
                     enabled = !detailLoading,
@@ -6323,15 +6307,10 @@ private fun SavedMessagesScreen(
                 ) {
                     showSyncSheet = false
                     if (!syncStore.enabled) {
-                        Toast.makeText(
-                            context, "Auto-sync is off, turn it on first",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Auto-sync is off, turn it on first")
                     } else {
                         AutoSyncScheduler.syncNow(context, force = true)
-                        Toast.makeText(
-                            context, "Sync started", Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Sync started")
                     }
                 }
                 TcActionRow(
@@ -6361,12 +6340,8 @@ private fun SavedMessagesScreen(
                         AutoSyncScheduler.syncNow(context, force = true)
                     }
                     syncVersion++
-                    Toast.makeText(
-                        context,
-                        if (next) "Image auto-sync on"
-                        else "Image auto-sync off",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    TcToaster.show(if (next) "Image auto-sync on"
+                        else "Image auto-sync off")
                 }
             }
         }
@@ -6428,17 +6403,13 @@ private fun SavedMessagesScreen(
                     .categoryForFolderContext(chosenCategory)
                 if (category != null) {
                     storage.ensureFolderTopic(folder.id, folder.name, category) { result ->
-                        Toast.makeText(
-                            context,
-                            when (result) {
+                        TcToaster.show(when (result) {
                                 is StorageResult.Success ->
                                     "Folder created in the ${category.roomTitle} group."
                                 is StorageResult.Failure ->
                                     "Folder created, but its topic could " +
                                         "not be created yet: ${result.message}"
-                            },
-                            Toast.LENGTH_LONG
-                        ).show()
+                            })
                         refreshStructure()
                     }
                 }
@@ -6468,9 +6439,7 @@ private fun SavedMessagesScreen(
                 editingFolder = null
                 storage.updateFolderTopicAppearance(folder.id, name) { result ->
                     if (result is StorageResult.Failure) {
-                        Toast.makeText(
-                            context, result.message, Toast.LENGTH_LONG
-                        ).show()
+                        TcToaster.show(result.message)
                     }
                 }
             }
@@ -6528,20 +6497,20 @@ private fun UploadCloudDialog(
     val failed = state.phase == UploadUiPhase.Failed || cancelled
     // UI file beats: Processing / Almost there… 980ms, then Uploaded,
     // auto-close 1650ms with the uploaded toast. No Done button.
-    var processing by remember { mutableStateOf(false) }
+    var processing by remember { mutableStateOf(done) }
+    // HTML succeed() beat: tick/rings/sparks/green start only
+    // after the 980ms processing glide, not when Done arrives.
+    var uploaded by remember { mutableStateOf(false) }
     LaunchedEffect(done) {
         if (done) {
             processing = true
             delay(if (animationsEnabled) 980 else 160)
             processing = false
+            uploaded = true
             delay(if (animationsEnabled) 1650 else 400)
-            Toast.makeText(
-                context,
-                if (state.total > 1) {
+            TcToaster.show(if (state.total > 1) {
                     "Uploaded ${state.total} files to Telegram"
-                } else "Uploaded to Telegram",
-                Toast.LENGTH_SHORT
-            ).show()
+                } else "Uploaded to Telegram")
             onClose()
         }
     }
@@ -6550,14 +6519,39 @@ private fun UploadCloudDialog(
         state.phase == UploadUiPhase.FileDone -> 100
         else -> state.percent
     }
+    // HTML liquid + pct are OVERALL progress:
+    // (idx + p/100) / files.length, painted every 50ms. Real
+    // progress arrives in coarse jumps, so the fill eases to each
+    // new value (520ms --ease) and the pct pill reads the eased
+    // fill, keeping liquid and number in step, smooth not fast.
+    val overallFill = when {
+        done -> 1f
+        state.phase == UploadUiPhase.FileDone ->
+            (state.index + 1f) / state.total.coerceAtLeast(1)
+        percentShown < 0 ->
+            (state.index + 0.35f) / state.total.coerceAtLeast(1)
+        else -> (state.index + percentShown / 100f) /
+            state.total.coerceAtLeast(1)
+    }.coerceIn(0f, 1f)
     val fill by animateFloatAsState(
-        targetValue = if (percentShown < 0) 0.35f else percentShown / 100f,
-        animationSpec = tween(if (animationsEnabled) 650 else 0, easing = TcEase),
+        targetValue = overallFill,
+        animationSpec = tween(if (animationsEnabled) 520 else 0, easing = TcEase),
         label = "uploadFill"
+    )
+    val liquidTop by animateColorAsState(
+        if (uploaded) Color(0xFF27B463) else Color(0xFF5AB0FF),
+        tween(if (animationsEnabled) 550 else 0, easing = LinearEasing),
+        label = "uploadLiquidTop"
+    )
+    val liquidBottom by animateColorAsState(
+        if (uploaded) Color(0xFF0D7A4B) else Color(0xFF2F6FE0),
+        tween(if (animationsEnabled) 550 else 0, easing = LinearEasing),
+        label = "uploadLiquidBottom"
     )
     // Gulp each time a file lands, pop on final done, cough on failure.
     val gulpX = remember { Animatable(1f) }
     val gulpY = remember { Animatable(1f) }
+    val coughTy = remember { Animatable(0f) }
     LaunchedEffect(state.index, state.phase) {
         if (!animationsEnabled) return@LaunchedEffect
         when (state.phase) {
@@ -6573,17 +6567,15 @@ private fun UploadCloudDialog(
                 launch { gulpY.animateTo(1f, tween(110, easing = TcEaseInOut)) }
                 gulpX.animateTo(1f, tween(110, easing = TcEaseInOut))
             }
-            UploadUiPhase.Done -> {
-                launch { gulpY.animateTo(0.87f, tween(185, easing = TcEaseInOut)) }
-                gulpX.animateTo(1.09f, tween(185, easing = TcEaseInOut))
-                launch { gulpY.animateTo(1.07f, tween(178, easing = TcEaseInOut)) }
-                gulpX.animateTo(0.95f, tween(178, easing = TcEaseInOut))
-                launch { gulpY.animateTo(0.985f, tween(152, easing = TcEaseInOut)) }
-                gulpX.animateTo(1.02f, tween(152, easing = TcEaseInOut))
-                launch { gulpY.animateTo(1f, tween(145, easing = TcEaseInOut)) }
-                gulpX.animateTo(1f, tween(145, easing = TcEaseInOut))
-            }
+            // Done pop runs in the uploaded effect below, after
+            // the processing beat, like HTML succeed().
+            UploadUiPhase.Done -> Unit
             UploadUiPhase.Failed, UploadUiPhase.Cancelled -> {
+                // HTML up-cough: translateY(-3px) at 30%, back by 100%.
+                launch {
+                    coughTy.animateTo(-3f, tween(126, easing = TcEaseInOut))
+                    coughTy.animateTo(0f, tween(294, easing = TcEaseInOut))
+                }
                 launch { gulpY.animateTo(1.07f, tween(126, easing = TcEaseInOut)) }
                 gulpX.animateTo(0.95f, tween(126, easing = TcEaseInOut))
                 launch { gulpY.animateTo(0.97f, tween(126, easing = TcEaseInOut)) }
@@ -6594,20 +6586,97 @@ private fun UploadCloudDialog(
             else -> Unit
         }
     }
-    val doneProgress = remember { Animatable(0f) }
-    LaunchedEffect(done) {
-        if (done) {
-            doneProgress.animateTo(1f, tween(if (animationsEnabled) 1100 else 0, easing = TcPopEase))
-        } else doneProgress.snapTo(0f)
+    // HTML succeed timings, each on its own clock: tick .5s
+    // cubic-bezier(.32,.9,.26,1.3) delay .08s, tick path draw
+    // .62s --ease delay .2s, logo out opacity .35s --ease /
+    // transform .4s --spring, rings .95s delays .16/.29s and
+    // sparks from .24s (doneClock runs the full 1.5s so the
+    // second ring finishes instead of freezing mid-fade).
+    val doneClock = remember { Animatable(0f) }
+    LaunchedEffect(uploaded) {
+        if (uploaded) {
+            if (animationsEnabled) {
+                launch {
+                    gulpY.animateTo(0.87f, tween(185, easing = TcEaseInOut))
+                    gulpY.animateTo(1.07f, tween(178, easing = TcEaseInOut))
+                    gulpY.animateTo(0.985f, tween(152, easing = TcEaseInOut))
+                    gulpY.animateTo(1f, tween(145, easing = TcEaseInOut))
+                }
+                launch {
+                    gulpX.animateTo(1.09f, tween(185, easing = TcEaseInOut))
+                    gulpX.animateTo(0.95f, tween(178, easing = TcEaseInOut))
+                    gulpX.animateTo(1.02f, tween(152, easing = TcEaseInOut))
+                    gulpX.animateTo(1f, tween(145, easing = TcEaseInOut))
+                }
+            }
+            doneClock.animateTo(
+                1500f,
+                tween(if (animationsEnabled) 1500 else 0, easing = LinearEasing)
+            )
+        } else doneClock.snapTo(0f)
     }
+    val tickProgress by animateFloatAsState(
+        targetValue = if (uploaded) 1f else 0f,
+        animationSpec = tween(
+            if (animationsEnabled) 500 else 0,
+            delayMillis = if (animationsEnabled) 80 else 0,
+            easing = TcPopEase
+        ),
+        label = "uploadTick"
+    )
+    val tickPath by animateFloatAsState(
+        targetValue = if (uploaded) 1f else 0f,
+        animationSpec = tween(
+            if (animationsEnabled) 620 else 0,
+            delayMillis = if (animationsEnabled) 200 else 0,
+            easing = TcEase
+        ),
+        label = "uploadTickPath"
+    )
+    val logoOut by animateFloatAsState(
+        targetValue = if (uploaded) 1f else 0f,
+        animationSpec = tween(
+            if (animationsEnabled) 400 else 0, easing = TcSpringEase
+        ),
+        label = "uploadLogoOut"
+    )
     val wave = remember { Animatable(0f) }
-    LaunchedEffect(state.phase) {
-        if (animationsEnabled && !done && !failed) {
+    LaunchedEffect(animationsEnabled) {
+        if (animationsEnabled) {
             while (true) {
                 // HTML wavePhase += .55 per 50ms tick: full cycle ~570ms.
                 wave.animateTo((2 * PI).toFloat(), tween(570, easing = LinearEasing))
                 wave.snapTo(0f)
             }
+        }
+    }
+    // HTML waveAmp: 1.9 only while feeding (12<p<100), decays
+    // x.92/tick otherwise, spikes on gulp (+4.5, cap 6), on
+    // succeed (5) and on cough (+4, cap 6), then settles flat.
+    val waveAmp = remember { Animatable(0f) }
+    val midFeeding = !done && !failed && percentShown in 13..99
+    LaunchedEffect(state.phase, midFeeding, uploaded) {
+        if (!animationsEnabled) {
+            waveAmp.snapTo(0f)
+            return@LaunchedEffect
+        }
+        when {
+            uploaded -> {
+                waveAmp.snapTo(5f)
+                waveAmp.animateTo(0f, tween(1100, easing = TcEase))
+            }
+            state.phase == UploadUiPhase.FileDone -> {
+                waveAmp.snapTo(minOf(6f, waveAmp.value + 4.5f))
+                waveAmp.animateTo(0f, tween(700, easing = TcEase))
+            }
+            failed -> {
+                waveAmp.snapTo(minOf(6f, waveAmp.value + 4f))
+                waveAmp.animateTo(0f, tween(900, easing = TcEase))
+            }
+            else -> waveAmp.animateTo(
+                if (midFeeding) 1.9f else 0f,
+                tween(420, easing = TcEase)
+            )
         }
     }
     // HTML processing/done cloud glide: translateY(30px) scale(1.13),
@@ -6636,16 +6705,72 @@ private fun UploadCloudDialog(
             sweep.animateTo(1f, tween(850, easing = TcScreenEase))
         } else sweep.snapTo(0f)
     }
-    val fileRise by animateFloatAsState(
-        targetValue = when {
-            failed -> 0f
-            done -> 1f
-            percentShown < 0 -> 0.45f
-            else -> (percentShown / 100f).coerceIn(0f, 1f)
-        },
-        animationSpec = tween(if (animationsEnabled) 720 else 0, easing = TcReturnEase),
-        label = "uploadFileRise"
+    // HTML .up-seam opacity transition .3s in/out of feeding.
+    val seamAlpha by animateFloatAsState(
+        targetValue = if (!done && !failed) 1f else 0f,
+        animationSpec = tween(if (animationsEnabled) 300 else 0, easing = TcEase),
+        label = "uploadSeamAlpha"
     )
+    // Per-file percent, eased so coarse real progress still
+    // glides like the HTML 50ms paint (card lift/feed below).
+    val filePercent by animateFloatAsState(
+        targetValue = when {
+            done -> 100f
+            percentShown < 0 -> 45f
+            else -> percentShown.toFloat()
+        },
+        animationSpec = tween(if (animationsEnabled) 420 else 0, easing = TcEase),
+        label = "uploadFilePercent"
+    )
+    // HTML light dashes: one every 4.5% of feed, alternating
+    // sides of the cloud mouth (emitDash in runUpload). This is
+    // also the logo-blue signature sparkle while feeding.
+    var dashes by remember { mutableStateOf<List<Triple<Int, Int, Int>>>(emptyList()) }
+    var lastDashAt by remember { mutableFloatStateOf(-1f) }
+    var dashSide by remember { mutableIntStateOf(1) }
+    var dashSeq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.index) { lastDashAt = -1f }
+    LaunchedEffect(percentShown, state.phase) {
+        if (animationsEnabled && !done && !failed &&
+            percentShown in 13..99 &&
+            percentShown - lastDashAt >= 4.5f
+        ) {
+            lastDashAt = percentShown.toFloat()
+            dashSide = -dashSide
+            val id = ++dashSeq
+            // x offset 16..32 from centre, deterministic per dash.
+            dashes = dashes + Triple(id, dashSide, 16 + (id * 7 % 17))
+        }
+    }
+    // Failed return: HTML .up-file.returning .72s
+    // cubic-bezier(.32,.9,.26,1.15) to translateX(-58%)
+    // rotate(-5deg), alert badge .42s spring-ish, shake .36s
+    // starting at .68s (otp-shake keyframes).
+    val failReturn by animateFloatAsState(
+        targetValue = if (failed) 1f else 0f,
+        animationSpec = tween(if (animationsEnabled) 720 else 0, easing = TcReturnEase),
+        label = "uploadFailReturn"
+    )
+    val alertPop by animateFloatAsState(
+        targetValue = if (failed) 1f else 0f,
+        animationSpec = tween(
+            if (animationsEnabled) 420 else 0,
+            easing = CubicBezierEasing(0.32f, 0.9f, 0.26f, 1.4f)
+        ),
+        label = "uploadAlertPop"
+    )
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(failed) {
+        if (failed && animationsEnabled) {
+            delay(680)
+            // otp-shake: 0 / -9@18% / 8@38% / -5@58% / 4@78% / 0.
+            shake.animateTo(-9f, tween(65, easing = TcEase))
+            shake.animateTo(8f, tween(72, easing = TcEase))
+            shake.animateTo(-5f, tween(72, easing = TcEase))
+            shake.animateTo(4f, tween(72, easing = TcEase))
+            shake.animateTo(0f, tween(79, easing = TcEase))
+        } else shake.snapTo(0f)
+    }
 
     Dialog(
         onDismissRequest = { if (done || failed) onClose() else onCancel() },
@@ -6699,7 +6824,7 @@ private fun UploadCloudDialog(
                             .graphicsLayer {
                                 scaleX = gulpX.value * (1f + 0.13f * cloudGlide)
                                 scaleY = gulpY.value * (1f + 0.13f * cloudGlide)
-                                translationY = 30.dp.toPx() * cloudGlide
+                                translationY = 30.dp.toPx() * cloudGlide + coughTy.value.dp.toPx()
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                             },
                         contentAlignment = Alignment.Center
@@ -6740,20 +6865,18 @@ private fun UploadCloudDialog(
                                         val px = w * i / steps
                                         val py = level + sin(
                                             wave.value + px / (34f * cs)
-                                        ) * 1.9f * cs
+                                        ) * waveAmp.value * cs
                                         lineTo(px, py)
                                     }
                                     lineTo(w, h)
                                     close()
                                 }
+                                // Gradient stops mix blue->green
+                                // over 550ms at succeed (HTML).
                                 drawPath(
                                     liquid,
                                     Brush.verticalGradient(
-                                        if (done) {
-                                            listOf(Color(0xFF27B463), Color(0xFF0D7A4B))
-                                        } else {
-                                            listOf(Color(0xFF5AB0FF), Color(0xFF2F6FE0))
-                                        }
+                                        listOf(liquidTop, liquidBottom)
                                     )
                                 )
                                 // Gloss ellipse cx88 cy42 rx42 ry15
@@ -6810,10 +6933,11 @@ private fun UploadCloudDialog(
                             }
                             // Seam ellipse cx110 cy121 rx48 ry7,
                             // pulsing while the file feeds in.
-                            if (!done && !failed) {
+                            if (seamAlpha > 0f) {
                                 drawOval(
                                     Color(0xFF5AB0FF).copy(
-                                        alpha = 0.3f + 0.4f * seamPulse.value
+                                        alpha = (0.3f + 0.4f * seamPulse.value) *
+                                            seamAlpha
                                     ),
                                     topLeft = Offset(
                                         62f * cs, 114f * cs + cyOff
@@ -6828,14 +6952,17 @@ private fun UploadCloudDialog(
                                 style = Stroke(1.6.dp.toPx())
                             )
                             // Done rings + sparks
-                            if (doneProgress.value > 0f) {
-                                // Rings .95s delays .16/.29s,
-                                // scale 1.02 to 1.5, opacity .85 to 0.
+                            if (doneClock.value > 0f) {
+                                // Rings .95s cubic-bezier(.32,.72,.24,1)
+                                // delays .16/.29s, scale 1.02 to 1.5,
+                                // opacity .85 to 0.
                                 for (ringIndex in 0..1) {
-                                    val elapsed = doneProgress.value * 1100f
-                                    val rp = ((elapsed - 160f -
-                                        ringIndex * 130f) / 950f)
-                                        .coerceIn(0f, 1f)
+                                    val elapsed = doneClock.value
+                                    val rp = TcScreenEase.transform(
+                                        ((elapsed - 160f -
+                                            ringIndex * 130f) / 950f)
+                                            .coerceIn(0f, 1f)
+                                    )
                                     if (rp > 0f && rp < 1f) {
                                         val ringScale = 1.02f + 0.48f * rp
                                         withTransform({
@@ -6854,10 +6981,11 @@ private fun UploadCloudDialog(
                                         }
                                     }
                                 }
-                                // 16 sparks, delay .24s, .88 to
-                                // 1.18s, from stage 147/96 area.
-                                val sparkElapsed =
-                                    doneProgress.value * 1100f - 240f
+                                // 16 sparks from .24s + up to .09s
+                                // stagger, .88-1.18s --ease, stage
+                                // 147/96, scale 0 -> 1.25@55% -> .2,
+                                // opacity held to 55% then out.
+                                val sparkElapsed = doneClock.value - 240f
                                 if (sparkElapsed > 0f) {
                                     val centre = Offset(
                                         103f * cs, 96f * cs
@@ -6869,41 +6997,72 @@ private fun UploadCloudDialog(
                                     )
                                     for (i in 0 until 16) {
                                         val dur = 880f + (i * 37 % 300)
-                                        val sp = (sparkElapsed / dur)
+                                        val sp = ((sparkElapsed -
+                                            (i * 53 % 90)) / dur)
                                             .coerceIn(0f, 1f)
                                         if (sp <= 0f || sp >= 1f) continue
+                                        val se = TcEase.transform(sp)
                                         val angle = (i / 16f) *
-                                            (2f * PI).toFloat()
+                                            (2f * PI).toFloat() +
+                                            ((i * 37 % 40) - 20) / 100f
                                         val dist = (46f + (92f +
-                                            (i * 29 % 42)) * sp) * cs
+                                            (i * 29 % 42)) * se) * cs
+                                        val sparkScale = if (sp < 0.55f) {
+                                            1.25f * sp / 0.55f
+                                        } else {
+                                            1.25f - 1.05f *
+                                                (sp - 0.55f) / 0.45f
+                                        }
                                         drawCircle(
                                             sparkCols[i % 5].copy(
-                                                alpha = 1f - sp
+                                                alpha = if (sp < 0.55f) 1f
+                                                else 1f -
+                                                    (sp - 0.55f) / 0.45f
                                             ),
-                                            3.5f * cs *
-                                                (1f - sp * 0.5f),
+                                            3.5f * cs * sparkScale,
                                             Offset(
                                                 centre.x + cos(angle) * dist,
                                                 centre.y + sin(angle) *
                                                     dist * 0.72f +
-                                                    10f * cs * sp * sp
+                                                    10f * cs * se * se
                                             )
                                         )
                                     }
                                 }
                             }
                         }
-                        // Logo fades as the green check takes over
+                        // TeleCloud signature: a soft logo-blue
+                        // ring breathes around the logo while the
+                        // cloud feeds, in step with the seam pulse.
+                        if (seamAlpha > 0f) {
+                            Box(
+                                Modifier.size(70.dp)
+                                    .graphicsLayer {
+                                        val s = 0.96f + 0.06f * seamPulse.value
+                                        scaleX = s; scaleY = s
+                                        alpha = seamAlpha * (1f - logoOut)
+                                    }
+                                    .border(
+                                        1.5.dp,
+                                        TcBlue.copy(
+                                            alpha = 0.16f +
+                                                0.22f * seamPulse.value
+                                        ),
+                                        CircleShape
+                                    )
+                            )
+                        }
+                        // Logo out .4s --spring as the tick lands.
                         TeleCloudLogo(
-                            Modifier.size(56.dp).alpha(1f - doneProgress.value)
+                            Modifier.size(56.dp).alpha(1f - logoOut)
                                 .graphicsLayer {
-                                    val s = 1f - 0.6f * doneProgress.value
+                                    val s = 1f - 0.6f * logoOut
                                     scaleX = s; scaleY = s
-                                    rotationZ = -10f * doneProgress.value
+                                    rotationZ = -10f * logoOut
                                 },
                             bitmap = logoBitmap
                         )
-                        if (doneProgress.value > 0f) {
+                        if (tickProgress > 0f) {
                             Box(
                                 Modifier.size(64.dp).clip(CircleShape)
                                     .background(
@@ -6912,10 +7071,10 @@ private fun UploadCloudDialog(
                                         )
                                     )
                                     .graphicsLayer {
-                                        val s = 0.35f + 0.65f * doneProgress.value
+                                        val s = 0.35f + 0.65f * tickProgress
                                         scaleX = s; scaleY = s
-                                        rotationZ = -14f * (1f - doneProgress.value)
-                                        alpha = doneProgress.value
+                                        rotationZ = -14f * (1f - tickProgress)
+                                        alpha = tickProgress.coerceIn(0f, 1f)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -6930,7 +7089,7 @@ private fun UploadCloudDialog(
                                     val segment = Path()
                                     measure.getSegment(
                                         0f,
-                                        measure.length * doneProgress.value.coerceIn(0f, 1f),
+                                        measure.length * tickPath.coerceIn(0f, 1f),
                                         segment, true
                                     )
                                     drawPath(
@@ -6941,7 +7100,32 @@ private fun UploadCloudDialog(
                             }
                         }
                     }
-                    // Percent pill beside the cloud
+                    // Light dashes rising from the cloud mouth.
+                    dashes.forEach { dash ->
+                        key(dash.first) {
+                            UploadDash(
+                                side = dash.second,
+                                xBase = dash.third,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            ) {
+                                dashes = dashes.filterNot {
+                                    it.first == dash.first
+                                }
+                            }
+                        }
+                    }
+                    // Percent pill beside the cloud: overall %,
+                    // background colour transition .4s (HTML).
+                    val pctBg by animateColorAsState(
+                        when {
+                            uploaded -> Color(0xFF0D7A4B)
+                            failed -> Color(0xFFD64545)
+                            dark -> Color.White
+                            else -> TcInkNow
+                        },
+                        tween(if (animationsEnabled) 400 else 0),
+                        label = "uploadPctBg"
+                    )
                     if (percentShown in 0..100) {
                         Box(
                             Modifier.align(Alignment.TopStart)
@@ -6950,34 +7134,66 @@ private fun UploadCloudDialog(
                                     y = (92f + 30f * cloudGlide).dp
                                 )
                                 .clip(CircleShape)
-                                .background(
-                                    when {
-                                        done -> Color(0xFF0D7A4B)
-                                        failed -> Color(0xFFD64545)
-                                        dark -> Color.White
-                                        else -> TcInkNow
-                                    }
-                                )
+                                .background(pctBg)
                                 .padding(horizontal = 15.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                "$percentShown%",
-                                color = if (dark && !done && !failed) TcInkNow else Color.White,
+                                "${(fill * 100f).roundToInt()}%",
+                                color = if (dark && !uploaded && !failed) TcInkNow else Color.White,
                                 fontSize = 15.sp, fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    // File card, masked as it enters the cloud mouth
+                    // File card, HTML paint(): lift 0-12%
+                    // (-18px, scale +3%), then feed 12-100%
+                    // (-118px more, scale to .95) masked by a
+                    // top clip at the cloud mouth (y=117 of the
+                    // 252 stage), opacity 0 once fully fed.
+                    // Failed blends to the parked return pose.
                     if (!done) {
+                        val lift = (filePercent / 12f).coerceIn(0f, 1f)
+                        val feed = ((filePercent - 12f) / 88f)
+                            .coerceIn(0f, 1f)
+                        val cardTy = -18f * lift - 118f * feed
+                        val cardH = 66f
+                        val clipTop = (117f - (252f - cardH + cardTy))
+                            .coerceIn(0f, cardH) * (1f - failReturn)
+                        val cardScale = (1f + 0.03f * lift -
+                            0.08f * feed) * (1f - failReturn) + failReturn
+                        val density = LocalDensity.current
+                        val clipTopPx = with(density) { clipTop.dp.toPx() }
+                        val cardRadiusPx = with(density) { 20.dp.toPx() }
                         Box(
                             Modifier.align(Alignment.BottomCenter)
-                                .offset(y = (-92f * fileRise).dp)
-                                .alpha(1f - (fileRise - 0.72f).coerceIn(0f, 0.28f) / 0.28f)
+                                .offset(
+                                    x = (-20f * failReturn +
+                                        shake.value).dp,
+                                    y = (cardTy * (1f - failReturn) +
+                                        4f * failReturn).dp
+                                )
+                                .alpha(
+                                    if (failed) 1f
+                                    else if (feed >= 1f) 0f else 1f
+                                )
                                 .graphicsLayer {
-                                    if (failed) rotationZ = -3f
-                                    val s = 1f - 0.12f * fileRise
-                                    scaleX = s; scaleY = s
+                                    rotationZ = -5f * failReturn
+                                    scaleX = cardScale; scaleY = cardScale
                                 }
+                                .clip(
+                                    GenericShape { size, _ ->
+                                        addRoundRect(
+                                            RoundRect(
+                                                Rect(
+                                                    0f, clipTopPx,
+                                                    size.width, size.height
+                                                ),
+                                                CornerRadius(
+                                                    cardRadiusPx, cardRadiusPx
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
                         ) {
                             Row(
                                 Modifier.width(248.dp)
@@ -7015,6 +7231,13 @@ private fun UploadCloudDialog(
                                 Box(
                                     Modifier.align(Alignment.TopEnd)
                                         .offset(x = 8.dp, y = (-10).dp)
+                                        .graphicsLayer {
+                                            val s = 0.3f + 0.7f * alertPop
+                                            scaleX = s; scaleY = s
+                                            rotationZ = -24f *
+                                                (1f - alertPop)
+                                            alpha = alertPop.coerceIn(0f, 1f)
+                                        }
                                         .size(27.dp).clip(CircleShape)
                                         .background(
                                             Brush.linearGradient(
@@ -7117,4 +7340,45 @@ private fun UploadCloudDialog(
             }
         }
     }
+}
+
+/**
+ * HTML .up-dash: 4x15 light dash rising from the cloud mouth,
+ * 480ms --ease, translateY 8 -> -38, drift 12px outward,
+ * rotate side*18 -> side*24deg, scaleY .3 -> .6, opacity
+ * 0 -> 1 at 30% -> 0. Removes itself when done.
+ */
+@Composable
+private fun UploadDash(
+    side: Int,
+    xBase: Int,
+    modifier: Modifier = Modifier,
+    onDone: () -> Unit
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(480, easing = TcEase))
+        onDone()
+    }
+    val p = progress.value
+    Box(
+        modifier
+            .offset(
+                x = (side * xBase + side * 12f * p).dp,
+                y = (104f + 8f - 46f * p).dp
+            )
+            .graphicsLayer {
+                rotationZ = side * (18f + 6f * p)
+                scaleY = 0.3f + 0.3f * p
+                alpha = if (p < 0.3f) p / 0.3f
+                else 1f - (p - 0.3f) / 0.7f
+            }
+            .size(width = 4.dp, height = 15.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0f), Color(0xFFBFE0FF))
+                )
+            )
+    )
 }

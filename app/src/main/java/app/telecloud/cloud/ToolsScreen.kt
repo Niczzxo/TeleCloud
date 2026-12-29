@@ -10,7 +10,6 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -738,12 +737,10 @@ fun ToolsScreen(
                         }
                     }
                     status = "Extracted $count files successfully."
-                    Toast.makeText(context, "Extracted into Download", Toast.LENGTH_SHORT).show()
+                    TcToaster.show("Extracted into Download")
                 } catch (e: Exception) {
                     status = "Extraction failed: ${e.message ?: "unknown error"}"
-                    Toast.makeText(
-                        context, e.message ?: "Extraction failed", Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show(e.message ?: "Extraction failed")
                 } finally {
                     toolsPrefs.edit()
                         .remove("pending_archive").remove("pending_archive_name").apply()
@@ -787,7 +784,7 @@ fun ToolsScreen(
                 }
                 progressFraction = 1f
                 status = "Archive saved with $count files."
-                Toast.makeText(context, "Archive saved to Download", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Archive saved to Download")
             } catch (e: Exception) {
                 status = "Compression failed: ${e.message ?: "unknown error"}"
             } finally {
@@ -813,7 +810,7 @@ fun ToolsScreen(
         if (uris.isNotEmpty()) {
             if (compressFormat == ArchiveFormat.GZ && uris.size > 1) {
                 status = "GZIP holds one file. Pick TAR.GZ for several files."
-                Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                TcToaster.show(status.orEmpty())
             } else {
                 context.getSharedPreferences("telecloud_tools", Context.MODE_PRIVATE).edit()
                     .putString("archive_uris", uris.joinToString("|") { Uri.encode(it.toString()) })
@@ -1018,16 +1015,27 @@ fun ToolsScreen(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
+                    // Signature: bar sweeps smoothly to the real percent,
+                    // white -> pale -> logo-blue tip.
+                    val analyzerBar by animateFloatAsState(
+                        storage.percent / 100f,
+                        tween(if (animationsEnabled) 650 else 0, easing = TcEase),
+                        label = "analyzerBar"
+                    )
                     Box(
                         Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.16f))
                     ) {
                         Box(
-                            Modifier.fillMaxWidth(storage.percent / 100f).fillMaxHeight()
+                            Modifier.fillMaxWidth(analyzerBar.coerceIn(0f, 1f))
+                                .fillMaxHeight()
                                 .clip(CircleShape)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(Color.White, Color(0xFFCFD9E4))
+                                        listOf(
+                                            Color.White, Color(0xFFCFD9E4),
+                                            TcBlue.copy(alpha = 0.85f)
+                                        )
                                     )
                                 )
                         )
@@ -1169,7 +1177,7 @@ fun ToolsScreen(
                                 }
                                 scope.launch {
                                     delay(if (animationsEnabled) 850 else 0)
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                    TcToaster.show(message)
                                 }
                             },
                             modifier = Modifier.graphicsLayer { rotationZ = refreshRotation }
@@ -1474,8 +1482,8 @@ private fun ToolCard(rows: List<ToolRow>, onClick: (String) -> Unit) {
                             )
                             .border(
                                 1.dp,
-                                if (palette.dark) Color.White.copy(alpha = 0.16f)
-                                else Color(0xFF12171B).copy(alpha = 0.13f),
+                                if (palette.dark) TcBlue.copy(alpha = 0.35f)
+                                else TcBlue.copy(alpha = 0.22f),
                                 CircleShape
                             ),
                         contentAlignment = Alignment.Center
@@ -1749,11 +1757,19 @@ private fun DuplicatesPage(
 
 @Composable
 private fun ToolsSectionLabel(text: String) {
-    Text(
-        text, color = TcMutedNow, fontSize = 15.5.sp,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(start = 2.dp, top = 20.dp, bottom = 10.dp)
-    )
+    // UI file .tools-screen .seclabel h3: 15.5sp, weight 400, muted,
+    // margin 20/2/10. Signature touch: tiny logo-blue dot before label.
+    Row(
+        Modifier.padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(5.dp).clip(CircleShape).background(TcBlue))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text, color = TcMutedNow, fontSize = 15.5.sp,
+            fontWeight = FontWeight.Normal
+        )
+    }
 }
 
 private data class AnalyzerKind(
@@ -2350,12 +2366,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
                         } != null
                     } catch (_: Exception) { false }
                 }
-                Toast.makeText(
-                    context,
-                    if (ok) "Downloaded to Download folder"
-                    else "This APK could not be saved.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show(if (ok) "Downloaded to Download folder" else "This APK could not be saved.")
             }
         }
     }
@@ -2372,7 +2383,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
             }
             context.startActivity(Intent.createChooser(send, "Share APK"))
         } catch (_: Exception) {
-            Toast.makeText(context, "This APK cannot be shared.", Toast.LENGTH_SHORT).show()
+            TcToaster.show("This APK cannot be shared.")
         }
     }
 
@@ -2385,7 +2396,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
                 )
             )
         } catch (_: Exception) {
-            Toast.makeText(context, "App info is unavailable.", Toast.LENGTH_SHORT).show()
+            TcToaster.show("App info is unavailable.")
         }
     }
 
@@ -2423,12 +2434,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
                     written
                 } catch (_: Exception) { false }
             }
-            Toast.makeText(
-                context,
-                if (ok) "Downloaded to Download folder"
-                else "This APK could not be saved to Download.",
-                Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show(if (ok) "Downloaded to Download folder" else "This APK could not be saved to Download.")
         }
     }
 
@@ -2541,10 +2547,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
                 val launch = context.packageManager
                     .getLaunchIntentForPackage(app.packageName)
                 if (launch != null) context.startActivity(launch)
-                else Toast.makeText(
-                    context, "This app cannot be opened from here.",
-                    Toast.LENGTH_SHORT
-                ).show()
+                else TcToaster.show("This app cannot be opened from here.")
             }
             ToolActRow(Icons.Default.Share, "Share APK", "Send the installer file") {
                 selectedApp = null
@@ -2572,11 +2575,7 @@ private fun InstalledAppsPage(onCount: (Int) -> Unit = {}) {
                 // Android does not let one app clear another app
                 // cache. Open its system page, where Storage has
                 // the real Clear cache button, and say so.
-                Toast.makeText(
-                    context,
-                    "Android keeps cache clearing in app info. Open Storage there.",
-                    Toast.LENGTH_LONG
-                ).show()
+                TcToaster.show("Android keeps cache clearing in app info. Open Storage there.")
                 openAppInfo(app)
             }
         }
@@ -2623,6 +2622,6 @@ private fun openDocument(context: Context, uri: Uri, mime: String?) {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     } catch (_: Exception) {
-        Toast.makeText(context, "No app found to open this file.", Toast.LENGTH_SHORT).show()
+        TcToaster.show("No app found to open this file.")
     }
 }

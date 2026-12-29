@@ -18,7 +18,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -1348,11 +1347,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
 
     fun syncNowAction() {
         if (!store.enabled) {
-            Toast.makeText(
-                context,
-                "Turn backup on first. Pending files are kept.",
-                Toast.LENGTH_LONG
-            ).show()
+            TcToaster.show("Turn backup on first. Pending files are kept.")
             return
         }
         val hardBlock = when {
@@ -1365,7 +1360,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
             else -> null
         }
         if (hardBlock != null) {
-            Toast.makeText(context, hardBlock, Toast.LENGTH_LONG).show()
+            TcToaster.show(hardBlock)
             refreshStatus()
             return
         }
@@ -1375,11 +1370,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
         }
         // Forced: ignores Wi-Fi only / Charging only for this run.
         AutoSyncScheduler.syncNow(context, force = true)
-        Toast.makeText(
-            context,
-            "Sync started. This run ignores the backup option once.",
-            Toast.LENGTH_SHORT
-        ).show()
+        TcToaster.show("Sync started. This run ignores the backup option once.")
         refreshStatus()
     }
 
@@ -1504,17 +1495,9 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                                     Manifest.permission.POST_NOTIFICATIONS
                                 )
                             }
-                            Toast.makeText(
-                                context,
-                                "Backup on. Checking pending photos and videos.",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Backup on. Checking pending photos and videos.")
                         } else {
-                            Toast.makeText(
-                                context,
-                                "Backup off. Pending files are kept.",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Backup off. Pending files are kept.")
                         }
                         refreshStatus()
                     })
@@ -1780,11 +1763,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     if (store.enabled) {
                         AutoSyncScheduler.syncNow(context, force = true)
                     }
-                    Toast.makeText(
-                        context,
-                        "Too-large files will be tried again.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show("Too-large files will be tried again.")
                     refreshStatus()
                 }) {
                     Text("Retry too-large files", fontSize = 13.sp)
@@ -1844,12 +1823,8 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     if (store.enabled) {
                         AutoSyncScheduler.syncNow(context, force = true)
                     }
-                    Toast.makeText(
-                        context,
-                        "Existing photos and videos will sync too, in " +
-                            "batches. Duplicates are skipped.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show("Existing photos and videos will sync too, in " +
+                            "batches. Duplicates are skipped.")
                     refreshStatus()
                 }) {
                     Text("Upload existing photos & videos too", fontSize = 13.sp)

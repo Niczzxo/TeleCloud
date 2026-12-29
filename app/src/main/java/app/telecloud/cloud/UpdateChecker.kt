@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -183,11 +182,7 @@ private suspend fun tcDownloadUpdate(
 
 private fun tcInstallUpdate(context: Context, apk: File) {
     if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-        Toast.makeText(
-            context,
-            "Allow TeleCloud to install apps, then tap Update now again.",
-            Toast.LENGTH_LONG
-        ).show()
+        TcToaster.show("Allow TeleCloud to install apps, then tap Update now again.")
         try {
             context.startActivity(
                 Intent(
@@ -196,7 +191,7 @@ private fun tcInstallUpdate(context: Context, apk: File) {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (_: Exception) {
-            Toast.makeText(context, "Open Settings and allow install from TeleCloud.", Toast.LENGTH_LONG).show()
+            TcToaster.show("Open Settings and allow install from TeleCloud.")
         }
         return
     }
@@ -208,7 +203,7 @@ private fun tcInstallUpdate(context: Context, apk: File) {
     try {
         context.startActivity(intent)
     } catch (_: Exception) {
-        Toast.makeText(context, "Could not open the installer.", Toast.LENGTH_LONG).show()
+        TcToaster.show("Could not open the installer.")
     }
 }
 
@@ -232,9 +227,7 @@ fun TeleCloudUpdateHost() {
                 val info = tcCheckForUpdate(context)
                 if (info == null) {
                     if (manual) {
-                        Toast.makeText(
-                            context, "You are on the latest version.", Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("You are on the latest version.")
                     }
                 } else {
                     val prefs = context.getSharedPreferences("telecloud_update", Context.MODE_PRIVATE)
@@ -249,10 +242,7 @@ fun TeleCloudUpdateHost() {
                 }
             } catch (_: Exception) {
                 if (manual) {
-                    Toast.makeText(
-                        context, "Could not check for updates. Check your connection.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    TcToaster.show("Could not check for updates. Check your connection.")
                 }
             }
         }

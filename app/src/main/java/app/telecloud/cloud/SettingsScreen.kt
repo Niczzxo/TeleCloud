@@ -3,12 +3,12 @@ package app.telecloud.cloud
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -149,7 +150,7 @@ fun SettingsScreen(
     var firstPin by remember { mutableStateOf("") }
 
     fun toast(message: String) =
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        TcToaster.show(message)
 
     LaunchedEffect(Unit) {
         cacheSize = withContext(Dispatchers.IO) { directorySize(context.cacheDir) }
@@ -221,7 +222,7 @@ fun SettingsScreen(
                         Icons.Default.Shield, null,
                         tint = if (palette.dark) Color(0xFFE07F13)
                         else Color(0xFFB45F06),
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(27.dp)
                     )
                 }
                 Spacer(Modifier.width(13.dp))
@@ -544,11 +545,7 @@ fun SettingsScreen(
             onClick = {
                 context.getSharedPreferences("telecloud_people", Context.MODE_PRIVATE)
                     .edit().clear().apply()
-                Toast.makeText(
-                    context,
-                    "File index will rebuild next time you open Gallery, People or Search.",
-                    Toast.LENGTH_LONG
-                ).show()
+                TcToaster.show("File index will rebuild next time you open Gallery, People or Search.")
             }
         )
         SettingsGlassRow(
@@ -879,9 +876,7 @@ private fun SettingsInfoPage(
                 }
                 context.startActivity(Intent.createChooser(send, "Share file"))
             } catch (_: Exception) {
-                Toast.makeText(
-                    context, "This file cannot be shared.", Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show("This file cannot be shared.")
             }
         }
     }
@@ -978,9 +973,7 @@ private fun SettingsInfoPage(
                     text = "Send message",
                     onClick = {
                         if (supportText.isBlank()) {
-                            Toast.makeText(
-                                context, "Write a message first", Toast.LENGTH_SHORT
-                            ).show()
+                            TcToaster.show("Write a message first")
                         } else {
                             try {
                                 context.startActivity(
@@ -990,11 +983,7 @@ private fun SettingsInfoPage(
                                     }
                                 )
                             } catch (_: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "No email app found on this device.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                TcToaster.show("No email app found on this device.")
                             }
                         }
                     },
@@ -1014,10 +1003,7 @@ private fun SettingsInfoPage(
                             CircleShape,
                             {
                                 if (!telegramConnected) {
-                                    Toast.makeText(
-                                        context, "Connect Telegram first",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    TcToaster.show("Connect Telegram first")
                                     onConnectTelegram()
                                 } else {
                                     fileLinkSheetOpen = true
@@ -1150,17 +1136,25 @@ private fun SettingsActRow(
     HorizontalDivider(color = palette.ink.copy(alpha = 0.09f))
 }
 
-/** Settings section label: 12.5sp, letter spacing .14em, uppercase. */
+/** Settings section label (.setlabel): 11.5sp, weight 700,
+ *  letter spacing .14em, uppercase, margin 25/4/11. Signature
+ *  touch: tiny logo-blue dot before the label. */
 @Composable
 private fun SettingsLabel(text: String) {
     val palette = tcCurrentPalette()
-    Text(
-        text.uppercase(),
-        color = if (palette.dark) palette.muted else Color(0xFF75828F),
-        fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-        letterSpacing = 1.61.sp,
-        modifier = Modifier.padding(start = 4.dp, top = 25.dp, bottom = 11.dp)
-    )
+    Row(
+        Modifier.padding(start = 4.dp, top = 25.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(5.dp).clip(CircleShape).background(TcBlue))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text.uppercase(),
+            color = if (palette.dark) palette.muted else Color(0xFF75828F),
+            fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 1.61.sp
+        )
+    }
 }
 
 /**
@@ -1212,8 +1206,8 @@ private fun SettingsGlassRow(
                         )
                         .border(
                             1.dp,
-                            if (palette.dark) Color.White.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = 0.75f),
+                            if (palette.dark) TcBlue.copy(alpha = 0.35f)
+                            else TcBlue.copy(alpha = 0.22f),
                             RoundedCornerShape(14.dp)
                         ),
                     contentAlignment = Alignment.Center
@@ -1285,8 +1279,21 @@ private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
         Box(
             Modifier.align(Alignment.CenterStart).offset(x = knobOffset)
                 .size(26.dp).shadow(2.dp, CircleShape).clip(CircleShape)
-                .background(if (checked) palette.selectedBadge else Color.White)
-        )
+                .background(if (checked) palette.selectedBadge else Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            // Signature: logo-blue dot fades/scales in on the knob when on.
+            val dotScale by animateFloatAsState(
+                if (checked) 1f else 0f,
+                tween(250, easing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)),
+                label = "settingsSwitchDot"
+            )
+            Box(
+                Modifier.size(7.dp)
+                    .graphicsLayer { scaleX = dotScale; scaleY = dotScale; alpha = dotScale }
+                    .clip(CircleShape).background(TcBlue)
+            )
+        }
     }
 }
 
@@ -1314,7 +1321,10 @@ private fun ThemePreviewCard(
                 .tcPressableGlass(
                     RoundedCornerShape(23.dp), onClick, pressedScale = 0.965f
                 )
-                .padding(start = 11.dp, end = 11.dp, top = 11.dp, bottom = 12.dp)
+                .padding(
+                    start = 11.dp, end = 11.dp, top = 11.dp,
+                    bottom = if (selected) 13.dp else 12.dp
+                )
         ) {
             Column(
                 Modifier.fillMaxWidth().height(78.dp)
@@ -1329,11 +1339,13 @@ private fun ThemePreviewCard(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                        Modifier.weight(1f).height(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(tile)
                     )
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
+                        Modifier.weight(1f).height(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(tile)
                     )
                 }
@@ -1352,11 +1364,11 @@ private fun ThemePreviewCard(
             Box(
                 Modifier.align(Alignment.TopEnd)
                     .padding(top = 17.dp, end = 17.dp)
-                    .size(27.dp).clip(CircleShape).background(TcSelectedNow),
+                    .size(27.dp).clip(CircleShape).background(TcBlue),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Default.Check, null, tint = TcSelectedFgNow,
+                    Icons.Default.Check, null, tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )
             }

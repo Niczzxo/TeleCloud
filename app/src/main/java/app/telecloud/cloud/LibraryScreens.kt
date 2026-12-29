@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -292,7 +291,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     // Pinch density: live scale while pinching, clicks suppressed briefly after.
     var pinchScale by remember { mutableFloatStateOf(1f) }
     // Column-change indicator is an in-app plain-text pill (UI file
-    // .toast: textContent only, HTML:4345). Android Toast.makeText lets
+    // .toast: textContent only, HTML:4345). Android system toast lets
     // the OEM (MIUI on the test phone) stamp the TeleCloud logo into
     // the pill, which the UI file never shows.
     var columnsToast by remember { mutableStateOf<Pair<String, Long>?>(null) }
@@ -313,7 +312,7 @@ fun GalleryScreen(onBack: () -> Unit) {
         if (result.resultCode == android.app.Activity.RESULT_OK && pendingDeleteIds.isNotEmpty()) {
             items = items.orEmpty().filter { "${it.isVideo}-${it.id}" !in pendingDeleteIds }
             selectedIds = emptySet(); selectMode = false
-            Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
+            TcToaster.show("Deleted")
         }
         pendingDeleteIds = emptySet()
     }
@@ -321,7 +320,7 @@ fun GalleryScreen(onBack: () -> Unit) {
         val uris = items.orEmpty()
             .filter { "${it.isVideo}-${it.id}" in selectedIds }.map { it.uri }
         if (uris.isEmpty()) {
-            Toast.makeText(context, "Select items to share first", Toast.LENGTH_SHORT).show()
+            TcToaster.show("Select items to share first")
             return
         }
         try {
@@ -336,7 +335,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     fun deleteItems(targets: List<MediaItem>) {
         if (targets.isEmpty()) return
         if (Build.VERSION.SDK_INT < 30) {
-            Toast.makeText(context, "Deleting needs Android 11 or newer.", Toast.LENGTH_LONG).show()
+            TcToaster.show("Deleting needs Android 11 or newer.")
             return
         }
         pendingDeleteIds = targets.map { "${it.isVideo}-${it.id}" }.toSet()
@@ -349,14 +348,14 @@ fun GalleryScreen(onBack: () -> Unit) {
             )
         } catch (_: Exception) {
             pendingDeleteIds = emptySet()
-            Toast.makeText(context, "Could not start delete.", Toast.LENGTH_LONG).show()
+            TcToaster.show("Could not start delete.")
         }
     }
 
     var confirmDeleteSelected by remember { mutableStateOf(false) }
     fun deleteSelected() {
         if (selectedIds.isEmpty()) {
-            Toast.makeText(context, "Select items to delete first", Toast.LENGTH_SHORT).show()
+            TcToaster.show("Select items to delete first")
         } else {
             confirmDeleteSelected = true
         }
@@ -409,10 +408,10 @@ fun GalleryScreen(onBack: () -> Unit) {
     fun uploadMedia(item: MediaItem) {
         val manager = TelegramClientHub.get(context)
         if (!manager.isAuthorized) {
-            Toast.makeText(context, "Connect Telegram first, then upload.", Toast.LENGTH_LONG).show()
+            TcToaster.show("Connect Telegram first, then upload.")
             return
         }
-        Toast.makeText(context, "Uploading to TeleCloud...", Toast.LENGTH_SHORT).show()
+        TcToaster.show("Uploading to TeleCloud...")
         uploadScope.launch {
             val localPath = withContext(Dispatchers.IO) {
                 runCatching {
@@ -426,13 +425,13 @@ fun GalleryScreen(onBack: () -> Unit) {
                 }.getOrNull()
             }
             if (localPath == null) {
-                Toast.makeText(context, "Could not read this file for upload.", Toast.LENGTH_LONG).show()
+                TcToaster.show("Could not read this file for upload.")
                 return@launch
             }
             val storage = TelegramStorage.get(context)
             storage.ensureStorage { ensured ->
                 if (ensured is StorageResult.Failure) {
-                    Toast.makeText(context, ensured.message, Toast.LENGTH_LONG).show()
+                    TcToaster.show(ensured.message)
                     return@ensureStorage
                 }
                 storage.uploadAutoSorted(
@@ -445,7 +444,7 @@ fun GalleryScreen(onBack: () -> Unit) {
                             failed.isNotEmpty() -> "Upload failed: ${failed.first().second}"
                             else -> "Upload did not finish."
                         }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        TcToaster.show(msg)
                     }
                 )
             }
@@ -566,7 +565,7 @@ fun GalleryScreen(onBack: () -> Unit) {
                     )
                     fun galleryUpdated() {
                         sortMenu = false
-                        Toast.makeText(context, "Gallery updated", Toast.LENGTH_SHORT).show()
+                        TcToaster.show("Gallery updated")
                     }
                     TcSheetRow("Newest first", selected = sortMode == "new") {
                         sortMode = "new"; galleryUpdated()
@@ -739,9 +738,7 @@ fun GalleryScreen(onBack: () -> Unit) {
                                             else -> "Other"
                                         }
                                         segment = "All"
-                                        Toast.makeText(
-                                            context, "$name album", Toast.LENGTH_SHORT
-                                        ).show()
+                                        TcToaster.show("$name album")
                                     })
                                     .padding(start = 9.dp, end = 9.dp, top = 9.dp, bottom = 12.dp)
                             ) {
@@ -1126,7 +1123,7 @@ fun PeopleScreen(onBack: () -> Unit) {
             onRename = { newName ->
                 PeopleGrouping.rename(indexState, current.group, newName)
                 store.save(indexState); refreshGroups()
-                Toast.makeText(context, "Saved as $newName", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Saved as $newName")
             },
             onMerge = { keys ->
                 val others = groups.orEmpty().filter { it.key in keys }
@@ -1138,17 +1135,13 @@ fun PeopleScreen(onBack: () -> Unit) {
                 store.save(indexState); refreshGroups()
                 indexState.lastPeople = groups?.size ?: 0
                 store.save(indexState)
-                Toast.makeText(
-                    context,
-                    "Merged ${others.size} ${if (others.size == 1) "person" else "people"} · " +
-                        "$photoCount photos",
-                    Toast.LENGTH_SHORT
-                ).show()
+                TcToaster.show("Merged ${others.size} ${if (others.size == 1) "person" else "people"} · " +
+                        "$photoCount photos")
             },
             onChooseCover = { photoId ->
                 PeopleGrouping.chooseCover(indexState, current.group, photoId)
                 store.save(indexState); refreshGroups()
-                Toast.makeText(context, "Cover photo updated", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Cover photo updated")
             },
             onRemovePhoto = { photoId ->
                 selectedFaceIds = current.group.faceIds -
@@ -1162,7 +1155,7 @@ fun PeopleScreen(onBack: () -> Unit) {
                     .flatMap { it.photoIds }
                     .distinct()
                     .count { it in photoItems }
-                Toast.makeText(context, "Removed · $left photos left", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Removed · $left photos left")
                 if (left == 0) selectedFaceIds = null
             },
             onHide = {
@@ -1171,7 +1164,7 @@ fun PeopleScreen(onBack: () -> Unit) {
                 indexState.lastPeople = groups?.size ?: 0
                 store.save(indexState)
                 selectedFaceIds = null
-                Toast.makeText(context, "Person hidden", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Person hidden")
             }
         )
         return
@@ -1187,9 +1180,7 @@ fun PeopleScreen(onBack: () -> Unit) {
             },
             onRescan = {
                 if (!faceDetectionOn) {
-                    Toast.makeText(
-                        context, "Turn face detection on first", Toast.LENGTH_SHORT
-                    ).show()
+                    TcToaster.show("Turn face detection on first")
                 } else {
                     showFaceSettings = false
                     scope.launch { runScan(force = true) }

@@ -6,7 +6,9 @@ import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -62,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -103,7 +106,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
@@ -118,6 +123,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.min
 
 /**
@@ -632,7 +640,8 @@ fun Modifier.tcGlassSurface(
     darkSurface: Boolean = false,
     fillColors: List<Color>? = null,
     borderColor: Color? = null,
-    shadowScale: Float = 1f
+    shadowScale: Float = 1f,
+    gradientAngleDeg: Float? = null
 ): Modifier {
     val palette = tcPalette(dark ?: LocalTcDarkTheme.current)
     return this.drawBehind {
@@ -702,7 +711,7 @@ fun Modifier.tcGlassSurface(
         }
         // CSS gradient angles: glass 145deg, glass-strong 150deg,
         // dark-glass/selected 155deg (dark selected 165deg).
-        val angleDeg = when {
+        val angleDeg = gradientAngleDeg ?: when {
             darkSurface && palette.dark -> 165f
             darkSurface -> 155f
             strong -> 150f
@@ -777,11 +786,22 @@ fun Modifier.tcGlassSurface(
             }
         } else {
             // Top inner highlight, like inset 0 1px 0 white in the UI file.
+            // TeleCloud signature: the glass top highlight carries a
+            // whisper of logo blue (TcSky) fading to white, instead of
+            // a flat white line. Same 1dp geometry as the UI file
+            // inset highlight; only the tint is ours.
+            val highlightAlpha = if (palette.dark) {
+                if (small) 0.12f else 0.14f
+            } else if (small) 0.80f else 0.85f
             drawLine(
-                color = Color.White.copy(
-                    alpha = if (palette.dark) {
-                        if (small) 0.12f else 0.14f
-                    } else if (small) 0.80f else 0.85f
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        TcSky.copy(alpha = highlightAlpha * 0.55f),
+                        Color.White.copy(alpha = highlightAlpha),
+                        Color.White.copy(alpha = highlightAlpha * 0.35f)
+                    ),
+                    startX = radius * 0.7f,
+                    endX = size.width - radius * 0.7f
                 ),
                 start = Offset(radius * 0.7f, 0.5.dp.toPx()),
                 end = Offset(size.width - radius * 0.7f, 0.5.dp.toPx()),
@@ -1018,8 +1038,21 @@ fun SectionLabel(text: String) {
 
 // ----------------------------------------------------------------- cards
 
-/** Frosted glass card, 27dp radius, neumorphic dual shadow. Pressable
- *  when [onClick] is given (scale 0.965, inset well). */
+/**
+ * Frosted glass card, 27dp radius, neumorphic dual shadow. Pressable
+ * when [onClick] is given (scale 0.965, inset well).
+ *
+ * [backdropBlur] opts this one card into the true backdrop blur of
+ * BackdropBlur.kt (API 31+, translucent fallback below). The UI file
+ * FINAL cascade (HTML 2580-2591) keeps blur on floating layers only
+ * (nav, dialog, sheet, mini, toast) and in-flow cards/rows on the
+ * glass fill with no blur layer, so the default false is the HTML
+ * look. Turn it on only for a static hero card that floats over
+ * colour; never for scrolling list items (each blurred card records
+ * its own crop layer, and an in-flow card sits inside the backdrop
+ * source, so its blur feeds on the previous frame). Sectors that
+ * want the floating treatment should prefer [TcFloatingGlassBox].
+ */
 @Composable
 fun TcGlassCard(
     modifier: Modifier = Modifier,
@@ -1027,15 +1060,102 @@ fun TcGlassCard(
     strong: Boolean = false,
     dark: Boolean? = null,
     onClick: (() -> Unit)? = null,
+    backdropBlur: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(radius)
+    val palette = tcPalette(dark ?: LocalTcDarkTheme.current)
+    val clearFill = if (backdropBlur) {
+        listOf(Color.Transparent, Color.Transparent)
+    } else null
     val m = if (onClick != null) {
-        modifier.tcPressableGlass(shape, onClick, dark = dark, strong = strong, pressedScale = 0.965f)
+        modifier.tcPressableGlass(
+            shape, onClick, dark = dark, strong = strong,
+            pressedScale = 0.965f, fillColors = clearFill
+        )
     } else {
-        modifier.tcGlassSurface(shape, dark = dark, strong = strong)
+        modifier.tcGlassSurface(shape, dark = dark, strong = strong, fillColors = clearFill)
     }
-    Box(m) { content() }
+    Box(m) {
+        if (backdropBlur) {
+            TcBackdropBlurLayer(
+                shape = shape,
+                fillColors = if (strong) palette.glassStrong else palette.glass,
+                fallbackFillColors = if (palette.dark) {
+                    listOf(
+                        Color(0xFF344256).copy(alpha = 0.94f),
+                        Color(0xFF182130).copy(alpha = 0.96f)
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = 0.94f),
+                        Color.White.copy(alpha = 0.90f)
+                    )
+                },
+                modifier = Modifier.matchParentSize(),
+                blurRadius = if (strong) 14.dp else 10.dp,
+                saturation = if (strong) 1.5f else 1.4f,
+                dark = dark
+            )
+        }
+        content()
+    }
+}
+
+/**
+ * Shared floating glass surface for sectors: true backdrop blur
+ * (API 31+, near-opaque translucent fallback below) plus the glass
+ * fill, border and neumorphic shadow, with [content] drawn sharp on
+ * top. Use for floating layers the UI file blurs (toast, mini
+ * player, floating bars/sheets in-window); in-flow cards stay on
+ * [TcGlassCard] without blur, exactly like the HTML final cascade.
+ * The host must sit outside the tcBackdropSource container (like the
+ * bottom nav) for a clean one-pass blur.
+ */
+@Composable
+fun TcFloatingGlassBox(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(TcCardRadius),
+    strong: Boolean = false,
+    darkSurface: Boolean = false,
+    dark: Boolean? = null,
+    content: @Composable () -> Unit
+) {
+    val palette = tcPalette(dark ?: LocalTcDarkTheme.current)
+    Box(
+        modifier.tcGlassSurface(
+            shape, dark = dark, strong = strong, darkSurface = darkSurface,
+            fillColors = listOf(Color.Transparent, Color.Transparent)
+        )
+    ) {
+        TcBackdropBlurLayer(
+            shape = shape,
+            fillColors = when {
+                darkSurface -> palette.darkGlass
+                strong -> palette.glassStrong
+                else -> palette.glass
+            },
+            fallbackFillColors = when {
+                darkSurface -> listOf(
+                    Color(0xFF181F29).copy(alpha = 0.97f),
+                    Color(0xFF181F29).copy(alpha = 0.97f)
+                )
+                palette.dark -> listOf(
+                    Color(0xFF344256).copy(alpha = 0.94f),
+                    Color(0xFF182130).copy(alpha = 0.96f)
+                )
+                else -> listOf(
+                    Color.White.copy(alpha = 0.94f),
+                    Color.White.copy(alpha = 0.90f)
+                )
+            },
+            modifier = Modifier.matchParentSize(),
+            blurRadius = if (strong || darkSurface) 14.dp else 10.dp,
+            saturation = if (strong || darkSurface) 1.5f else 1.4f,
+            dark = dark
+        )
+        content()
+    }
 }
 
 /** Dark glass card (storage / connected / summary), 27dp radius. */
@@ -1742,15 +1862,52 @@ fun TcFloatingBottomNav(
                 }
                 if (index < selectedIndex) pillX += slot + gap
             }
+            // Nav pill gradient, HTML final .navpill: light
+            // linear-gradient(165deg,#1d242c,var(--ink)) = #1d242c ->
+            // #12171b; dark linear-gradient(165deg,#ffffff,#e9eef4)
+            // (palette.selected). Angle was 155deg via darkSurface;
+            // 165deg is the HTML value.
             Box(
                 Modifier.offset(x = pillX).width(pillWidth).height(TcBottomNavGeometry.pillHeight)
                     .tcGlassSurface(
                         CircleShape, darkSurface = true, small = true,
                         fillColors = if (palette.dark) palette.selected else listOf(
                             Color(0xFF1D242C), TcInk
-                        )
+                        ),
+                        gradientAngleDeg = 165f
                     )
             )
+            // TeleCloud signature microinteraction: on every tab
+            // change a logo-blue ring (TcSky -> TcBlue) flashes around
+            // the sliding pill and fades out. No layout change, no
+            // extra element in flow; animations off = no ring.
+            val ringAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(selectedIndex, animationsEnabled) {
+                if (animationsEnabled) {
+                    ringAlpha.snapTo(0.65f)
+                    ringAlpha.animateTo(
+                        0f, tween(620, easing = TcEase)
+                    )
+                } else {
+                    ringAlpha.snapTo(0f)
+                }
+            }
+            if (ringAlpha.value > 0.01f) {
+                Box(
+                    Modifier.offset(x = pillX).width(pillWidth)
+                        .height(TcBottomNavGeometry.pillHeight)
+                        .border(
+                            1.5.dp,
+                            Brush.horizontalGradient(
+                                listOf(
+                                    TcSky.copy(alpha = ringAlpha.value),
+                                    TcBlue.copy(alpha = ringAlpha.value * 0.25f)
+                                )
+                            ),
+                            CircleShape
+                        )
+                )
+            }
             Row(
                 Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
@@ -2467,6 +2624,236 @@ fun TcConfirmDialog(
                     color = palette.selectedFg,
                     fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold
                 )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ toast
+
+/** Toast flavour. Only the signature dot colour and the stay time
+ *  change; the pill itself is the UI file dark-glass toast in every
+ *  case (errors stay longer so they can actually be read). */
+enum class TcToastKind { Info, Success, Error }
+
+/** One queued toast. [id] changes on every show, even for a repeat of
+ *  the same text, so the host restarts its dismiss timer. */
+data class TcToastMessage(
+    val id: Long,
+    val text: String,
+    val kind: TcToastKind,
+    val durationMs: Long
+)
+
+/**
+ * TeleCloud toast, replacing android.widget.Toast everywhere.
+ *
+ * Call from anywhere, composable or not, with no Context:
+ * ```
+ * TcToaster.show("Cloud synced")            // info, 2600ms (UI file)
+ * TcToaster.success("Saved to Library")     // green dot, 2600ms
+ * TcToaster.error("Upload failed, try again") // red dot, 4200ms
+ * TcToaster.show(msg, TcToastKind.Error)    // explicit kind
+ * TcToaster.show(msg, durationMs = 5000)    // explicit stay time
+ * TcToaster.dismiss()                       // hide current, show next
+ * ```
+ * That is the whole migration for a call site:
+ * `Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()` becomes
+ * `TcToaster.show(msg)` (drop the now-unused Toast import; keep ctx
+ * only if something else uses it).
+ *
+ * One toast is visible at a time, like the UI file single .toast
+ * element. A different message while one is showing queues FIFO
+ * (max 3 waiting, oldest waiting dropped past that; errors jump to
+ * the front of the queue). Re-showing the exact text already visible
+ * replaces it in place and restarts its timer instead of queueing a
+ * duplicate. Long text stays a little longer (past 70 chars, up to
+ * 4000ms; errors start at 4200ms). Thread-safe: show() may be called
+ * from any thread.
+ *
+ * The host, [TcToastHost], must be composed once at the app root,
+ * overlaying the content and outside the tcBackdropSource container
+ * (next to TcFloatingBottomNav), inside TcBackdropProvider and the
+ * LocalTcDarkTheme / LocalTcAnimationsEnabled providers. Without the
+ * host nothing renders and the queue simply waits.
+ */
+object TcToaster {
+    private val lock = Any()
+    private val queue = ArrayDeque<TcToastMessage>()
+    private var nextId = 1L
+
+    private val _current = MutableStateFlow<TcToastMessage?>(null)
+
+    /** The toast on screen right now, null when none. Read by
+     *  [TcToastHost]; sectors should not need it. */
+    val current: StateFlow<TcToastMessage?> = _current.asStateFlow()
+
+    fun show(
+        message: String,
+        kind: TcToastKind = TcToastKind.Info,
+        durationMs: Long? = null
+    ) {
+        val text = message.trim()
+        if (text.isEmpty()) return
+        val base = durationMs ?: when (kind) {
+            TcToastKind.Error -> 4200L
+            else -> 2600L
+        }
+        // Longer text, longer stay, capped so it never blocks the flow.
+        val stay = if (durationMs == null && text.length > 70) {
+            (base + (text.length - 70) * 18L).coerceAtMost(maxOf(base, 4000L))
+        } else base
+        synchronized(lock) {
+            val msg = TcToastMessage(nextId++, text, kind, stay)
+            val showing = _current.value
+            when {
+                showing == null -> _current.value = msg
+                showing.text == text && showing.kind == kind -> _current.value = msg
+                else -> {
+                    if (kind == TcToastKind.Error) queue.addFirst(msg)
+                    else queue.addLast(msg)
+                    while (queue.size > 3) queue.removeLast()
+                }
+            }
+        }
+    }
+
+    fun success(message: String) = show(message, TcToastKind.Success)
+
+    fun error(message: String) = show(message, TcToastKind.Error)
+
+    /** Hides the visible toast now and shows the next queued one. */
+    fun dismiss() {
+        synchronized(lock) {
+            _current.value = if (queue.isEmpty()) null else queue.removeFirst()
+        }
+    }
+
+    /** Host callback: [id] finished its stay; advance the queue.
+     *  A stale id (already replaced/dismissed) is ignored. */
+    internal fun finish(id: Long) {
+        synchronized(lock) {
+            if (_current.value?.id != id) return
+            _current.value = if (queue.isEmpty()) null else queue.removeFirst()
+        }
+    }
+}
+
+/**
+ * Toast overlay host. Compose once at the app root, overlaying the
+ * screens (sibling of the bottom nav, outside tcBackdropSource).
+ *
+ * Look, UI file .toast final cascade: dark-glass pill
+ * (linear-gradient 155deg rgba(48,61,78,.8) -> rgba(17,23,32,.86),
+ * backdrop blur 14 saturate 1.5, border dark-line, dark theme border
+ * rgba(255,255,255,.25)), 15px/600 white text, padding 11/19,
+ * radius 999, max-width 87%, centred, bottom 92dp, shadow
+ * 0 16px 38px rgba(8,14,24,.42), toast-in .36s --spring from
+ * translateY 14 + fade, auto-dismiss 2600ms (see [TcToaster]).
+ * TeleCloud signature: a small logo-blue dot (green success, red
+ * error) springs in before the text. The host never consumes
+ * touches; content under it stays tappable.
+ */
+@Composable
+fun TcToastHost(modifier: Modifier = Modifier) {
+    val palette = tcCurrentPalette()
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val message by TcToaster.current.collectAsState()
+    // Keep the last message composed through the exit animation.
+    var last by remember { mutableStateOf<TcToastMessage?>(null) }
+    LaunchedEffect(message) {
+        val msg = message
+        if (msg != null) {
+            last = msg
+            delay(msg.durationMs)
+            TcToaster.finish(msg.id)
+        }
+    }
+    val enterMs = if (animationsEnabled) 360 else 0
+    val toastDensity = androidx.compose.ui.platform.LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        val toastMaxWidth = maxWidth * 0.87f
+        AnimatedVisibility(
+            visible = message != null,
+            enter = fadeIn(tween(enterMs, easing = TcSpringEasing)) +
+                slideInVertically(tween(enterMs, easing = TcSpringEasing)) { with(toastDensity) { 14.dp.roundToPx() } },
+            exit = fadeOut(tween(if (animationsEnabled) 220 else 0, easing = TcEase)) +
+                slideOutVertically(tween(if (animationsEnabled) 220 else 0, easing = TcEase)) {
+                    with(toastDensity) { 8.dp.roundToPx() }
+                }
+        ) {
+            val msg = last
+            if (msg != null) {
+                val dotColors = when (msg.kind) {
+                    TcToastKind.Error -> listOf(Color(0xFFFF8A7A), TcRed)
+                    TcToastKind.Success -> listOf(Color(0xFF5FD68B), TcGreen)
+                    TcToastKind.Info -> listOf(TcSky, TcBlue)
+                }
+                val dotScale by animateFloatAsState(
+                    if (message != null) 1f else 0.4f,
+                    tween(enterMs, easing = TcSpringEasing), label = "toastDot"
+                )
+                Box(
+                    Modifier
+                        .padding(bottom = 92.dp)
+                        .widthIn(max = toastMaxWidth)
+                        .shadow(
+                            elevation = 16.dp, shape = CircleShape,
+                            ambientColor = Color(0xFF080E18).copy(alpha = 0.42f),
+                            spotColor = Color(0xFF080E18).copy(alpha = 0.42f)
+                        )
+                        .tcGlassSurface(
+                            CircleShape, darkSurface = true, small = true,
+                            fillColors = listOf(Color.Transparent, Color.Transparent),
+                            borderColor = if (palette.dark) {
+                                Color.White.copy(alpha = 0.25f)
+                            } else palette.darkLine,
+                            shadowScale = 0f
+                        )
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = msg.text
+                        }
+                ) {
+                    // True backdrop blur of what is under the pill,
+                    // background layer only; text stays sharp.
+                    // Below API 31 / no provider: near-opaque dark
+                    // fill, the UI file low-end toast look.
+                    TcBackdropBlurLayer(
+                        shape = CircleShape,
+                        fillColors = palette.darkGlass,
+                        fallbackFillColors = listOf(
+                            Color(0xFF181F29).copy(alpha = 0.97f),
+                            Color(0xFF181F29).copy(alpha = 0.97f)
+                        ),
+                        modifier = Modifier.matchParentSize(),
+                        blurRadius = 14.dp,
+                        saturation = 1.5f
+                    )
+                    Row(
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 19.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            Modifier.size(7.dp)
+                                .graphicsLayer {
+                                    scaleX = dotScale; scaleY = dotScale
+                                }
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(dotColors))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            msg.text, color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = TcFontFamily,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         }
     }

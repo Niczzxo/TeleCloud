@@ -3,7 +3,11 @@ package app.telecloud.cloud
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
-import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.animation.animateColorAsState
@@ -20,14 +24,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -51,7 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -241,7 +250,7 @@ internal data class PlayerSheetColors(
 internal fun playerSheetColors(darkTheme: Boolean): PlayerSheetColors = if (darkTheme) {
     PlayerSheetColors(
         dark = true,
-        background = Brush.verticalGradient(listOf(Color(0xFF1B1F25), Color(0xFF16191E))),
+        background = Brush.verticalGradient(listOf(Color(0xFF16191E), Color(0xFF16191E))),
         solidBackground = Color(0xFF16191E),
         text = Color.White,
         subText = Color(0xFF9AA3AD),
@@ -256,7 +265,7 @@ internal fun playerSheetColors(darkTheme: Boolean): PlayerSheetColors = if (dark
     PlayerSheetColors(
         dark = false,
         background = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.97f), Color(0xFFEEF3F8).copy(alpha = 0.98f))
+            listOf(Color.White.copy(alpha = 0.96f), Color(0xFFEEF3F8).copy(alpha = 0.97f))
         ),
         solidBackground = Color(0xFFF7FAFC),
         text = TcInk,
@@ -324,15 +333,17 @@ private fun TcSheetWindow(
 }
 
 /**
- * Bottom sheet shell shared by every player sheet in PlayerMenus.kt.
- * Internals are [TcBottomSheet] (HTML `.sheet` .44s sheet-in, scrim,
- * glass-strong + true backdrop blur); the player-sheet variant only
- * drops the grab (HTML:3020). Sheet padding is therefore the HTML
- * sheet 12/20/23 (HTML:1837) instead of the player-sheet 20/22/24
- * (HTML:3013,3156), top radius 29 instead of 28 and max-height 82%
- * instead of 93%: TcBottomSheet owns that geometry, and content
- * scrolls inside it on short screens. Content colours still come
- * from [playerSheetColors], identical for video and audio.
+ * Player-sheet shell shared by every player sheet in PlayerMenus.kt
+ * and the equalizer, identical for video and audio. Exact HTML
+ * `.sheet.player-sheet` final cascade (HTML:3007-3020,3156,3175):
+ * radius 28 top, padding 20/22/24+bottom-clear, max-height 93%,
+ * no grab, backdrop-filter none, light gradient white.96 ->
+ * #eef3f8.97 / dark solid #16191e, border white.7 / white.08.
+ * This deliberately does NOT reuse TcBottomSheet, whose generic
+ * sheet geometry (radius 29, pad 12/20/23, max 82%, glass-strong
+ * blur) deviated from the player sheet. Motion stays the shared
+ * sheet motion: scrim fade .28s ease, sheet-in .44s var(--ease)
+ * from translateY(105%) (HTML:438,454-455,577); closing instant.
  */
 @Composable
 internal fun PlayerSheetScaffold(
@@ -341,11 +352,69 @@ internal fun PlayerSheetScaffold(
     content: @Composable (PlayerSheetColors) -> Unit
 ) {
     val colors = playerSheetColors(darkTheme)
-    TcSheetWindow(onDismiss = onDismiss, showGrab = false) {
-        // Player-sheet top padding 20 (HTML:3156) over the sheet
-        // 12 top padding TcBottomSheet already applied.
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp, bottom = 1.dp)) {
-            content(colors)
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            val previousDim = window?.attributes?.dimAmount
+            if (window != null) {
+                val attrs = window.attributes
+                attrs.dimAmount = 0f
+                window.attributes = attrs
+            }
+            onDispose {
+                if (window != null && previousDim != null) {
+                    val attrs = window.attributes
+                    attrs.dimAmount = previousDim
+                    window.attributes = attrs
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = appeared,
+                enter = fadeIn(tween(if (animationsEnabled) 280 else 0, easing = TcCssEase)),
+                exit = fadeOut(tween(0)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color(0xFF121822).copy(alpha = 0.54f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onDismiss() }
+                )
+            }
+            AnimatedVisibility(
+                visible = appeared,
+                enter = slideInVertically(
+                    tween(if (animationsEnabled) 440 else 0, easing = TcEase)
+                ) { (it * 1.05f).toInt() },
+                exit = slideOutVertically(tween(0)) { it },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            ) {
+                val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .heightIn(max = maxHeight * 0.93f)
+                        .clip(shape)
+                        .background(colors.background)
+                        .border(1.dp, colors.border, shape)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 24.dp)
+                        .navigationBarsPadding()
+                ) { content(colors) }
+            }
         }
     }
 }
@@ -715,6 +784,9 @@ internal fun PlayerSheetSlider(
             trackInset = 0.dp,
             fillGap = 9.dp,
             activeColor = TcBlue,
+            activeBrush = Brush.horizontalGradient(
+                listOf(TcBlue, Color(0xFF2F9BE8))
+            ),
             inactiveColor = colors.track,
             thumbWidth = 5.dp,
             thumbHeight = 32.dp,
@@ -896,7 +968,6 @@ internal fun EqualizerSheetContent(
     val ownController = remember(audioSessionId, effectController) {
         if (effectController == null) EqualizerController(audioSessionId) else null
     }
-    val context = LocalContext.current
     val controller = effectController ?: ownController
 
     LaunchedEffect(controller, audioSessionId, state) {
@@ -922,9 +993,7 @@ internal fun EqualizerSheetContent(
         colors = colors,
         onCheckedChange = {
             onStateChange(state.copy(enabled = it))
-            Toast.makeText(
-                context, if (it) "Equalizer on" else "Equalizer off", Toast.LENGTH_SHORT
-            ).show()
+            TcToaster.show(if (it) "Equalizer on" else "Equalizer off")
         }
     )
 
@@ -940,9 +1009,7 @@ internal fun EqualizerSheetContent(
                 colors = colors,
                 onClick = {
                     if (!state.enabled) {
-                        Toast.makeText(
-                            context, "Turn on Equalizer first", Toast.LENGTH_SHORT
-                        ).show()
+                        TcToaster.show("Turn on Equalizer first")
                     } else {
                         onStateChange(state.copy(preset = name, bandsDb = bands))
                     }
@@ -1008,7 +1075,7 @@ internal fun EqualizerSheetContent(
             .heightIn(min = 44.dp)
             .clickable {
                 onStateChange(EqualizerState())
-                Toast.makeText(context, "Equalizer reset", Toast.LENGTH_SHORT).show()
+                TcToaster.show("Equalizer reset")
             }
             .padding(vertical = 10.dp)
     )
