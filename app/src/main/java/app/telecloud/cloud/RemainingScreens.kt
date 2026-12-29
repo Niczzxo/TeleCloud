@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +26,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -116,7 +120,11 @@ fun DocViewerScreen(doc: DocViewerState, onClose: () -> Unit, onTransfer: () -> 
         runCatching { context.startActivity(Intent.createChooser(intent, "Share")) }
     }
     fun go(n: Int) { page = n.coerceIn(1, total); scope.launch { listState.animateScrollToItem(page - 1) } }
-    Column(Modifier.fillMaxSize().background(Color(0xFF2B2F36))) {
+    // UI file .screen.active: screen-in .34s cubic-bezier(.22,1,.36,1), translateX(34px)->0.
+    val enter = remember { Animatable(34f) }
+    LaunchedEffect(Unit) { enter.animateTo(0f, tween(340, easing = TcEase)) }
+    val density = LocalDensity.current
+    Column(Modifier.fillMaxSize().graphicsLayer { translationX = with(density) { enter.value.dp.toPx() } }.background(Color(0xFF2B2F36))) {
         Row(Modifier.fillMaxWidth().background(Color(0xFF1D2026)).padding(start = 12.dp, end = 12.dp, top = 52.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(26.dp)) }
             Column(Modifier.weight(1f)) {
