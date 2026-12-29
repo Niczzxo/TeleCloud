@@ -136,3 +136,9 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 
 ## v0.6.2 safe startup / crash log
 Startup shows SafeStartupGate before composing the full app. If last_crash.txt exists it is displayed; Open in safe mode disables TDLib auto-init, auto-sync scheduling, MediaStore observer, app lock and all glass blur. Normal Open enables heavy init after the tap. WorkManager initializes lazily via tcWorkManager().
+
+## v0.6.3 crash log fix
+- Symptom: app crashed, safe-startup screen showed RuntimeException starting androidx.work.impl.foreground.SystemForegroundService: foregroundServiceType 0x00000001 is not a subset of foregroundServiceType attribute 0x00000000.
+- Cause: AutoSyncWorker.getForegroundInfo() passes FOREGROUND_SERVICE_TYPE_DATA_SYNC, but the library service element declared no foregroundServiceType.
+- Fix: app AndroidManifest merges androidx.work.impl.foreground.SystemForegroundService with android:foregroundServiceType="dataSync" (FOREGROUND_SERVICE_DATA_SYNC permission already declared). ForegroundServiceManifestTest guards regression.
+- Safe gate now only shows after a recorded crash; normal launch opens directly.

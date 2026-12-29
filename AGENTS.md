@@ -137,3 +137,8 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 - SafeStartupGate opens first with no full-app composition; heavy init (TDLib auto-init, auto-sync, MediaStore observer, app lock) only after user taps Open. Safe mode keeps heavy init off and removes all glass blur (backdrop recording, window blur, frosted RenderEffect); normal blur radius reduced 14dp to 8dp.
 - Previous crash log (last_crash.txt) shown on startup screen with safe-mode option.
 - WorkManager/ProfileInstaller startup initializers removed; WorkManager initializes lazily on first use. Not device-verified until owner confirms.
+
+## v0.6.3 foreground service crash fix
+- Exact device crash log: WorkManager SystemForegroundService foregroundServiceType 0x1 (dataSync, requested by AutoSyncWorker) was not a subset of manifest 0x0. App manifest now merges SystemForegroundService with foregroundServiceType=dataSync; regression test ForegroundServiceManifestTest pins it.
+- Safe startup gate no longer blocks normal opens: it only appears when a previous crash log exists; otherwise the app opens directly. Safe mode remains available from the crash screen.
+- Not device-verified until owner confirms on Mi 11 Lite.

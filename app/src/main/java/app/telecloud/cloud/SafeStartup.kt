@@ -51,7 +51,7 @@ fun SafeStartupGate(content: @Composable (heavyInitEnabled: Boolean) -> Unit) {
                 ?.readText()?.take(6000)
         }.getOrNull()
     }
-    var opened by remember { mutableStateOf<Boolean?>(null) }
+    var opened by remember { mutableStateOf<Boolean?>(if (crashLog == null) true else null) }
 
     when (opened) {
         true -> content(true)
