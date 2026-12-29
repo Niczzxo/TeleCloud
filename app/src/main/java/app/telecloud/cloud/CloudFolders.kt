@@ -3029,36 +3029,6 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
         }
         }
     }
-}
-
-/** Fade-up stagger after unlock (UI file: 420ms, delays 170/240/310/360ms). */
-@Composable
-private fun VaultStagger(
-    index: Int, delayMs: Long? = null, content: @Composable () -> Unit
-) {
-    val animationsEnabled = LocalTcAnimationsEnabled.current
-    var shown by remember { mutableStateOf(!animationsEnabled) }
-    LaunchedEffect(Unit) {
-        if (animationsEnabled) {
-            delay(
-                delayMs ?: when (index) {
-                    0 -> 170L; 1 -> 240L; 2 -> 310L; else -> 360L
-                }
-            )
-            shown = true
-        }
-    }
-    val alpha by animateFloatAsState(
-        if (shown) 1f else 0f,
-        tween(if (animationsEnabled) 420 else 0, easing = TcEase),
-        label = "vaultStagger"
-    )
-    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
-    Box(Modifier.graphicsLayer {
-        this.alpha = alpha; translationY = (1f - alpha) * risePx
-    }) {
-        content()
-    }
     if (showRecoveryUnlock) {
         var recoveryInput by remember { mutableStateOf("") }
         var recoveryNewPin by remember { mutableStateOf("") }
@@ -3089,6 +3059,36 @@ private fun VaultStagger(
             }) { Text(if (recovering) "Checking" else "Reset PIN") } },
             dismissButton = { TextButton(onClick = { showRecoveryUnlock = false }, enabled = !recovering) { Text("Cancel") } }
         )
+    }
+}
+
+/** Fade-up stagger after unlock (UI file: 420ms, delays 170/240/310/360ms). */
+@Composable
+private fun VaultStagger(
+    index: Int, delayMs: Long? = null, content: @Composable () -> Unit
+) {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var shown by remember { mutableStateOf(!animationsEnabled) }
+    LaunchedEffect(Unit) {
+        if (animationsEnabled) {
+            delay(
+                delayMs ?: when (index) {
+                    0 -> 170L; 1 -> 240L; 2 -> 310L; else -> 360L
+                }
+            )
+            shown = true
+        }
+    }
+    val alpha by animateFloatAsState(
+        if (shown) 1f else 0f,
+        tween(if (animationsEnabled) 420 else 0, easing = TcEase),
+        label = "vaultStagger"
+    )
+    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
+    Box(Modifier.graphicsLayer {
+        this.alpha = alpha; translationY = (1f - alpha) * risePx
+    }) {
+        content()
     }
 }
 @Composable
