@@ -978,7 +978,7 @@ fun ToolsScreen(
         ToolRow("High speed", "Performance measure", Icons.Default.Speed, "High speed"),
         ToolRow("Apps", "Installed apps, info and APK sharing", Icons.Default.PhoneAndroid, "Apps"),
         ToolRow("Widget shortcut", "TeleCloud on your home screen", Icons.Default.Widgets, "Widget shortcut"),
-        ToolRow("More ideas", "20 small on-device tools", Icons.Default.Lightbulb, "More ideas"),
+        ToolRow("More ideas", "13 small on-device tools", Icons.Default.Lightbulb, "More ideas"),
         ToolRow("File save · Split · Merge", "Save copy, split big files, merge parts", Icons.Default.CallSplit, "File save · Split · Merge"),
         ToolRow("Future lab", "25 futuristic ideas, honest status", Icons.Default.RocketLaunch, "Future lab")
     )
@@ -1303,7 +1303,7 @@ fun ToolsScreen(
                     ToolRow(label, "${meta?.second ?: ""} \u00b7 ${rows.size} features",
                         meta?.first ?: Icons.Default.AutoAwesome, "group:$label")
                 } + listOf(
-                    ToolRow("More ideas", "Planner, checker, quick tools \u00b7 21 features",
+                    ToolRow("More ideas", "Planner, checker, quick tools \u00b7 14 features",
                         Icons.Default.Lightbulb, "More ideas"),
                     ToolRow("Future lab", "Honest status, nothing faked \u00b7 25 features",
                         Icons.Default.RocketLaunch, "Future lab")

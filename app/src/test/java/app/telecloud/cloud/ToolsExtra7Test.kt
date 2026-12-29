@@ -6,8 +6,8 @@ import org.junit.Test
 
 class ToolsExtra7Test {
     @Test fun twentyIdeasUnique() {
-        assertEquals(20, ToolsExtra7Logic.ideas.size)
-        assertEquals(20, ToolsExtra7Logic.ideas.toSet().size)
+        assertEquals(13, ToolsExtra7Logic.ideas.size)
+        assertEquals(13, ToolsExtra7Logic.ideas.toSet().size)
     }
     @Test fun uploadEstimator() {
         assertTrue(ToolsExtra7Logic.uploadMinutes(100.0, 10.0) > 1.3)

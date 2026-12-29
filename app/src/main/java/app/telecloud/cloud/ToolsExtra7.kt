@@ -26,16 +26,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.text.SimpleDateFormat
-import java.util.*
 
 object ToolsExtra7Logic {
     val ideas = listOf(
@@ -43,9 +39,7 @@ object ToolsExtra7Logic {
         "Upload time estimator", "Cache cleaner", "Battery backup advisor",
         "Network checker", "Device storage info", "File size converter",
         "Password generator", "Text hash checker", "Quick note",
-        "Expense quick add", "Backup checklist", "Restore checklist",
-        "Link checker", "Colour palette", "Date planner",
-        "Clipboard clear", "Haptic test"
+        "Expense quick add"
     )
     fun uploadMinutes(sizeMb: Double, mbps: Double): Double =
         if (mbps <= 0) 0.0 else sizeMb * 8 / mbps / 60
@@ -62,13 +56,12 @@ private fun dirSize(file: File): Long =
 fun MoreIdeasSheet(visible: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("telecloud_ideas", Context.MODE_PRIVATE) }
-    val haptic = LocalHapticFeedback.current
     var selected by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("Tap a tool, then run it. Everything works on this phone.") }
     TcBottomSheet(visible = visible, onDismiss = onDismiss) {
         Text("More ideas", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
-        Text("20 small tools, all working on-device", color = TcMutedNow, fontSize = 13.sp)
+        Text("13 small tools, all working on-device", color = TcMutedNow, fontSize = 13.sp)
         Spacer(Modifier.height(TcSpacing.md))
         ToolsExtra7Logic.ideas.forEach { name ->
             Row(Modifier.fillMaxWidth().clickable {
@@ -83,9 +76,7 @@ fun MoreIdeasSheet(visible: Boolean, onDismiss: () -> Unit) {
                     shape = RoundedCornerShape(16.dp), singleLine = false)
                 Spacer(Modifier.height(TcSpacing.sm))
                 TcBlackPill("Run $name", {
-                    result = runIdea(name, input, context, prefs) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
+                    result = runIdea(name, input, context, prefs)
                 }, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(TcSpacing.sm))
             }
@@ -99,7 +90,7 @@ fun MoreIdeasSheet(visible: Boolean, onDismiss: () -> Unit) {
 
 private fun runIdea(
     name: String, input: String, context: Context,
-    prefs: android.content.SharedPreferences, haptic: () -> Unit
+    prefs: android.content.SharedPreferences
 ): String {
     val stat = StatFs(Environment.getDataDirectory().path)
     return when (name) {
@@ -169,39 +160,6 @@ private fun runIdea(
             prefs.edit().putFloat("expense_total", total).apply()
             "Expense total saved: ${"%.0f".format(total)} BDT."
         }
-        "Backup checklist", "Restore checklist" -> {
-            val key = if (name.startsWith("Backup")) "backup_checks" else "restore_checks"
-            val done = (prefs.getInt(key, 0) + 1) % 5
-            prefs.edit().putInt(key, done).apply()
-            "$name: $done of 4 steps marked. Tap Run again for the next step."
-        }
-        "Link checker" -> {
-            val url = input.trim()
-            if (!url.startsWith("https://")) "Use a full https:// link."
-            else try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Link opened in your browser."
-            } catch (_: Exception) { "Could not open that link." }
-        }
-        "Colour palette" -> {
-            val palette = "#5A8DFF blue · #12171B ink · #1F9D55 green · #F5B921 gold"
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("palette", palette))
-            "TeleCloud palette copied: $palette"
-        }
-        "Date planner" -> {
-            val days = input.toIntOrNull() ?: 7
-            val date = SimpleDateFormat("dd MMM yyyy", Locale.US)
-                .format(Date(System.currentTimeMillis() + days * 86400000L))
-            "$days days from today: $date."
-        }
-        "Clipboard clear" -> {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
-            else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-            "Clipboard cleared."
-        }
-        "Haptic test" -> { haptic(); "Haptic feedback played. If you felt it, vibration works." }
         else -> "Tool ready."
     }
 }
