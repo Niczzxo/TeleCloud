@@ -131,3 +131,9 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 ## v0.6.1 crash hardening
 - Owner reported v0.6.0 crash on Mi 11 Lite (no logcat; static diagnosis).
 - ML Kit auto-init provider removed; OCR/face initialize ML Kit lazily and guarded on first use. EmojiCompat startup initializer removed. largeHeap enabled. TDLib init deferred 700ms and auto-sync scheduling 1200ms after first frame. Uncaught-exception handler records last_crash.txt for diagnosis. Not device-verified until owner confirms.
+
+## v0.6.2 safe startup
+- Owner reported v0.6.1 still crashes same on Mi 11 Lite; earlier builds opened. Bisect: crash began v0.5.4 (Tools sheets/OCR), bundled OCR native lib added v0.5.5.
+- SafeStartupGate opens first with no full-app composition; heavy init (TDLib auto-init, auto-sync, MediaStore observer, app lock) only after user taps Open. Safe mode keeps heavy init off and removes all glass blur (backdrop recording, window blur, frosted RenderEffect); normal blur radius reduced 14dp to 8dp.
+- Previous crash log (last_crash.txt) shown on startup screen with safe-mode option.
+- WorkManager/ProfileInstaller startup initializers removed; WorkManager initializes lazily on first use. Not device-verified until owner confirms.

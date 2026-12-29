@@ -421,7 +421,7 @@ fun NoteReminderSheet(visible: Boolean, onDismiss: () -> Unit) {
                 .setInitialDelay(delay, TimeUnit.HOURS)
                 .setInputData(workDataOf("title" to "TeleCloud file note", "body" to note))
                 .build()
-            WorkManager.getInstance(context).enqueue(request)
+            tcWorkManager(context).enqueue(request)
             TcToaster.show("Reminder set after $delay hour(s)")
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(TcSpacing.sm))

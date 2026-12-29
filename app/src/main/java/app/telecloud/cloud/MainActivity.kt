@@ -152,7 +152,7 @@ class MainActivity : ComponentActivity() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
         handleShareDeepLink(intent)
-        setContent { TeleCloudApp() }
+        setContent { SafeStartupGate { heavy -> TeleCloudApp(heavy) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -382,7 +382,8 @@ private fun MainSectionLabel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TeleCloudApp() {
+private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
+    TcGlassBlur.enabled = heavyInitEnabled // safe mode: no glass blur at all
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("telecloud_storage", Context.MODE_PRIVATE) }
     val appSettings = remember { AppSettings(context) }
@@ -515,8 +516,9 @@ private fun TeleCloudApp() {
         TelegramClientHub.listener = { state -> telegramAuthState.value = state }
         onDispose { TelegramClientHub.listener = null }
     }
-    LaunchedEffect(apiId, apiHash) {
-        delay(700) // v0.6.1: let first frame/splash settle before TDLib native init
+    LaunchedEffect(apiId, apiHash, heavyInitEnabled) {
+        if (!heavyInitEnabled) return@LaunchedEffect // safe mode: TDLib starts only on login action
+        delay(700) // let first frame/splash settle before TDLib native init
         if (apiConfigured) telegramManager.initialize(apiId, apiHash)
         else telegramAuthState.value = TelegramAuthUiState(
             TelegramAuthUiState.Stage.ERROR,
@@ -527,7 +529,8 @@ private fun TeleCloudApp() {
     val lockLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { /* If cancelled, the app stays usable; lock is a deterrent, not a vault. */ }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(heavyInitEnabled) {
+        if (!heavyInitEnabled) return@LaunchedEffect
         if (appSettings.appLock) {
             val keyguard = context.getSystemService(KeyguardManager::class.java)
             if (keyguard?.isDeviceSecure == true) {
@@ -545,7 +548,8 @@ private fun TeleCloudApp() {
         ensureAutoSyncRunning(context)
     }
     // MediaStore observer: sync soon after new photos appear while running.
-    DisposableEffect(Unit) {
+    DisposableEffect(heavyInitEnabled) {
+        if (!heavyInitEnabled) return@DisposableEffect onDispose { }
         val observer = autoSyncContentObserver(context)
         try {
             context.contentResolver.registerContentObserver(
@@ -935,7 +939,7 @@ private fun TeleCloudApp() {
 
     val telegramConnected = telegramAuthState.value.stage == TelegramAuthUiState.Stage.AUTHORIZED
     LaunchedEffect(telegramConnected) {
-        if (telegramConnected) ensureAutoSyncRunning(context)
+        if (telegramConnected && heavyInitEnabled) ensureAutoSyncRunning(context)
     }
     var showResponsibility by remember { mutableStateOf(false) }
     LaunchedEffect(telegramConnected, otpSuccessHold) {

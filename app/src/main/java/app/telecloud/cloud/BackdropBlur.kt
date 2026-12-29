@@ -120,7 +120,7 @@ fun TcBackdropProvider(content: @Composable () -> Unit) {
 fun Modifier.tcBackdropSource(): Modifier {
     val state = LocalTcBackdropState.current
     val layer = rememberGraphicsLayer()
-    if (state == null || Build.VERSION.SDK_INT < 31) return this
+    if (!TcGlassBlur.enabled || state == null || Build.VERSION.SDK_INT < 31) return this
     return this
         .onGloballyPositioned { state.sourcePosition = it.positionInRoot() }
         .drawWithContent {
@@ -183,7 +183,7 @@ fun TcBackdropBlurLayer(
     fillColors: List<Color>,
     fallbackFillColors: List<Color>,
     modifier: Modifier = Modifier,
-    blurRadius: Dp = 14.dp,
+    blurRadius: Dp = 8.dp,
     saturation: Float = 1.5f,
     dark: Boolean? = null
 ) {
@@ -216,7 +216,7 @@ fun TcBackdropBlurLayer(
         }
     }
 
-    if (state == null || Build.VERSION.SDK_INT < 31) {
+    if (!TcGlassBlur.enabled || state == null || Build.VERSION.SDK_INT < 31) {
         TcFrostedBackdropLayer(
             shape = shape,
             fillColors = fallbackFillColors,

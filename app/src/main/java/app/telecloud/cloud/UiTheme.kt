@@ -239,6 +239,11 @@ val TcSpringEasing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)
 /** Animations setting, provided at the app root so press scale, shimmer and
  *  chip colour changes honour the Tools/Settings toggle everywhere. */
 val LocalTcAnimationsEnabled = compositionLocalOf { true }
+
+/** Safe-startup glass switch: false in safe mode removes every backdrop/
+ *  window/frosted blur (and the full-screen backdrop recording) so the
+ *  first screens cannot die in RenderEffect work on low-end phones. */
+object TcGlassBlur { var enabled by mutableStateOf(true) }
 /** Motion tokens: smooth HTML timings, never fast/snappy. */
 object TcMotion {
     const val PRESS_MS = 160; const val MICRO_MS = 250; const val SHEET_MS = 440
@@ -545,11 +550,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTcGlowBackdrop(
  * Content itself is never blurred.
  */
 @Composable
-fun TcWindowBackdropBlur(blurRadius: Dp = 14.dp) {
+fun TcWindowBackdropBlur(blurRadius: Dp = 8.dp) {
     val view = LocalView.current
     val density = LocalDensity.current
     val animationsEnabled = LocalTcAnimationsEnabled.current
-    val effectiveRadius = if (animationsEnabled) blurRadius else blurRadius / 2
+    val effectiveRadius = if (!TcGlassBlur.enabled) 0.dp else if (animationsEnabled) blurRadius else blurRadius / 2
     DisposableEffect(view, effectiveRadius) {
         val window = (view.parent as? DialogWindowProvider)?.window
         val blurSupported = Build.VERSION.SDK_INT >= 31 &&
@@ -589,7 +594,7 @@ fun TcFrostedBackdropLayer(
     shape: Shape,
     fillColors: List<Color>,
     modifier: Modifier = Modifier,
-    blurRadius: Dp = 14.dp,
+    blurRadius: Dp = 8.dp,
     dark: Boolean? = null
 ) {
     val isDark = dark ?: LocalTcDarkTheme.current
@@ -605,7 +610,7 @@ fun TcFrostedBackdropLayer(
             .onGloballyPositioned { rootPosition = it.positionInRoot() }
             .clip(shape)
             .graphicsLayer {
-                if (Build.VERSION.SDK_INT >= 31) {
+                if (TcGlassBlur.enabled && Build.VERSION.SDK_INT >= 31) {
                     renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                 }
             }

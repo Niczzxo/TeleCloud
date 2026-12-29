@@ -187,7 +187,7 @@ fun TransferQueueSheet(visible: Boolean, onDismiss: () -> Unit) {
                 if (!paused) {
                     try {
                         val work = androidx.work.OneTimeWorkRequestBuilder<AutoSyncWorker>().build()
-                        androidx.work.WorkManager.getInstance(context).enqueue(work)
+                        tcWorkManager(context).enqueue(work)
                     } catch (e: Exception) { TcLog.w("queue_resume", e) }
                 }
                 refresh++

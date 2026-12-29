@@ -382,7 +382,7 @@ object AutoSyncScheduler {
         val request = PeriodicWorkRequestBuilder<AutoSyncWorker>(1, TimeUnit.HOURS)
             .setConstraints(constraints(store, force = false))
             .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        tcWorkManager(context).enqueueUniquePeriodicWork(
             PERIODIC_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
         )
     }
@@ -402,7 +402,7 @@ object AutoSyncScheduler {
             .setConstraints(constraints(store, force))
             .setInputData(workDataOf(KEY_FORCE to force))
             .build()
-        val workManager = WorkManager.getInstance(context)
+        val workManager = tcWorkManager(context)
         try {
             val infosFuture = workManager.getWorkInfosForUniqueWork(ONETIME_NAME)
             infosFuture.addListener({
@@ -439,7 +439,7 @@ object AutoSyncScheduler {
             .setInputData(workDataOf(KEY_FORCE to force))
             .setInitialDelay(delayMs.coerceAtLeast(1_000L), TimeUnit.MILLISECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        tcWorkManager(context).enqueueUniqueWork(
             DELAYED_NAME, ExistingWorkPolicy.REPLACE, request
         )
         return true
@@ -454,7 +454,7 @@ object AutoSyncScheduler {
     fun enqueueCatchUpIfIdle(context: Context) {
         val store = AutoSyncStore(context)
         if (!store.enabled || store.paused) return
-        val workManager = WorkManager.getInstance(context)
+        val workManager = tcWorkManager(context)
         try {
             val oneTime = workManager.getWorkInfosForUniqueWork(ONETIME_NAME)
             val delayed = workManager.getWorkInfosForUniqueWork(DELAYED_NAME)
@@ -474,13 +474,13 @@ object AutoSyncScheduler {
     }
 
     fun cancelPeriodic(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_NAME)
+        tcWorkManager(context).cancelUniqueWork(PERIODIC_NAME)
     }
 
     fun cancel(context: Context) {
         cancelPeriodic(context)
-        WorkManager.getInstance(context).cancelUniqueWork(ONETIME_NAME)
-        WorkManager.getInstance(context).cancelUniqueWork(DELAYED_NAME)
+        tcWorkManager(context).cancelUniqueWork(ONETIME_NAME)
+        tcWorkManager(context).cancelUniqueWork(DELAYED_NAME)
     }
 
     const val KEY_FORCE = "force"

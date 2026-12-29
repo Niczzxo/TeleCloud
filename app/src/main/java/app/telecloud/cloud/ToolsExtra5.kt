@@ -169,7 +169,7 @@ class WeeklyReportWorker(context: Context, params: WorkerParameters) :
                 "body" to if (pending == 0) "Backup up to date. Nothing pending."
                     else "$pending files still pending backup."))
             .build()
-        WorkManager.getInstance(applicationContext).enqueue(request)
+        tcWorkManager(applicationContext).enqueue(request)
         return Result.success()
     }
 }
@@ -188,7 +188,7 @@ fun WeeklyReportSheet(visible: Boolean, onDismiss: () -> Unit) {
         TcBlackPill("Report every week", {
             val request = PeriodicWorkRequestBuilder<WeeklyReportWorker>(7, TimeUnit.DAYS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            tcWorkManager(context).enqueueUniquePeriodicWork(
                 "telecloud_weekly_report", ExistingPeriodicWorkPolicy.KEEP, request)
             status = "Weekly report on. First report within 7 days."
             TcToaster.show(status)

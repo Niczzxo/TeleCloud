@@ -133,3 +133,6 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 ## v0.6.1 crash hardening
 - Owner reported v0.6.0 crash on Mi 11 Lite (no logcat; static diagnosis).
 - ML Kit auto-init provider removed; OCR/face initialize ML Kit lazily and guarded on first use. EmojiCompat startup initializer removed. largeHeap enabled. TDLib init deferred 700ms and auto-sync scheduling 1200ms after first frame. Uncaught-exception handler records last_crash.txt for diagnosis. Not device-verified until owner confirms.
+
+## v0.6.2 safe startup / crash log
+Startup shows SafeStartupGate before composing the full app. If last_crash.txt exists it is displayed; Open in safe mode disables TDLib auto-init, auto-sync scheduling, MediaStore observer, app lock and all glass blur. Normal Open enables heavy init after the tap. WorkManager initializes lazily via tcWorkManager().
