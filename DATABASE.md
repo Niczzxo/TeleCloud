@@ -1,3 +1,62 @@
-# Database
+# TeleCloud — Database and Local Storage
 
-Telegram is file store. Local SharedPreferences: folder metadata/chatKind, room/topic/tab layout, backup queue keys/hashes/selection, profile/folder cache. No server database. Secrets never in repo/chat.
+## 1. Principle
+There is no TeleCloud server database. The user's Telegram account is
+the cloud database (6 forum groups + topics + messages-as-files).
+On-device state is small: SharedPreferences stores, the TDLib database,
+and encrypted Vault files. No Room/SQLite app database is used.
+
+## 2. Cloud "schema" (Telegram side)
+- Room = private forum supergroup (Photos/Videos/Audio/Documents/
+  Others/All Backup), description carries a TeleCloud marker used for
+  adoption/cleanup proof, photo = TeleCloud logo.
+- Topic = sector default topic, or one user folder inside its room.
+- File = one message with a document attachment (original quality).
+  Listing = paginated topic history (HistoryPaging, batches of 100).
+- Identity proof for any destructive action: exact title + description
+  marker + signed-in user is creator + isForum group. Without all four,
+  nothing is deleted or adopted as a room.
+
+## 3. On-device SharedPreferences stores (MODE_PRIVATE)
+- `telecloud_storage` — room/topic layout mapping (StorageLayout).
+- `telecloud_cloud_folders` — TeleCloudFolder list as JSON (id, name,
+  colour, parent, category, chatKind topic/group/channel, starred).
+- `telegram_cloud_folders` — Telegram-side folder/tab bookkeeping.
+- `telecloud_autosync` — backup toggle, BackupMode, selected kinds
+  (backup_photos/videos/music), uploaded ids/hashes, too-large list,
+  last status/sync time, failure details. Toggle persists; an explicit
+  OFF is respected, never silently flipped.
+- `telecloud_telegram_credentials` — credential store metadata only;
+  API id/hash themselves are build-time injected (see API.md).
+- `telecloud_app_settings`, `telecloud_tool_settings`,
+  `telecloud_tools`, `telecloud_onboarding` — UI/app/tool settings.
+- `telecloud_music` — player queue/state; `telecloud_people` — People
+  grouping names/covers/cannot-link decisions; `telecloud_vault` —
+  vault setup state (never the PIN or plaintext key);
+  `telecloud_recycle_bin`, `telecloud_media_stars`,
+  `telecloud_folder_file_stars` — bin and star state.
+
+## 4. TDLib database
+TDLib keeps its own local database (session, chats, files cache). Its
+encryption key is generated locally and wrapped with Android Keystore.
+Deleting app data signs the user out locally; cloud files remain in
+Telegram and are re-adopted on next login via marker+creator proof.
+
+## 5. Vault files (VaultCrypto.kt)
+- Random 256-bit Vault Master Key encrypts files (AES-256-GCM,
+  64 KiB chunks, AAD binds header/index/final-flag).
+- VMK is wrapped by a PIN-derived key: PBKDF2-HmacSHA256, 600,000
+  iterations, 16-byte random salt. Wrong PIN fails GCM tag.
+- On disk: random filename + `.tcv`; real name exists only inside the
+  encrypted first chunk. PIN change re-wraps the VMK only.
+
+## 6. Dedupe and integrity data
+Auto-backup stores namespaced MediaStore ids (`i:<id>`, `v:<id>`, audio
+equivalent) plus SHA-256 content hashes, so re-runs, reboots and
+reinstalls with restored prefs never upload the same file twice, and
+"all data, no miss" can be audited against counts (AutoSyncCounts).
+
+## 7. Backup of local state
+`android:allowBackup="false"` — app data is not auto-backed-up to
+Google, so session/Vault material never leaves the device that way.
+Cloud recovery path is Telegram itself: log in, rooms are re-adopted.

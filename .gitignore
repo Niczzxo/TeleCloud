@@ -8,6 +8,10 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+# Local env / secrets: never commit
+.env
+.env.*
+!.env.example
 # Signing material: never commit keystores or signing secrets
 *.jks
 *.keystore

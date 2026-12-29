@@ -4148,7 +4148,8 @@ private fun ConnectTelegramScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = loginCode.length == 6 && !checking && !otpVerified &&
-                            stage == TelegramAuthUiState.Stage.WAITING_FOR_CODE
+                            stage == TelegramAuthUiState.Stage.WAITING_FOR_CODE,
+                        loading = checking
                     )
                 }
             }
@@ -4209,10 +4210,11 @@ private fun ConnectTelegramScreen(
                     )
                     Spacer(Modifier.height(18.dp))
                     TcBlackPill(
-                        text = "Unlock",
+                        text = if (verifying) "Unlocking…" else "Unlock",
                         onClick = onSubmitPassword,
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = twoStepPassword.isNotBlank() && !verifying
+                        enabled = twoStepPassword.isNotBlank() && !verifying,
+                        loading = verifying
                     )
                 }
             }

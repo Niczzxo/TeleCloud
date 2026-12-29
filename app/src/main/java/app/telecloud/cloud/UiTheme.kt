@@ -1743,7 +1743,11 @@ fun TcConnectPill(
 /** Plain primary pill (no badge), UI file .blackpill 18px, press
  *  scale 0.965 (HTML .blackpill:active). [white] is the glass-white variant used on dark cards.
  *  [cornerRadius] 18dp + height 56dp + fontSize 16.5f is the phone
- *  Send code button, whose disabled fill is #ccd4de / #7c8794. */
+ *  Send code button, whose disabled fill is #ccd4de / #7c8794.
+ *  Button to progress (micro_button_to_progress): [loading] morphs
+ *  the label into an in-place spinner at the same height/shape and
+ *  blocks clicks, driven only by real async state at the call site;
+ *  it never shows success by itself. */
 @Composable
 fun TcBlackPill(
     text: String,
@@ -1753,14 +1757,17 @@ fun TcBlackPill(
     white: Boolean = false,
     fontSize: Float = 16f,
     height: Dp = 52.dp,
-    cornerRadius: Dp = 999.dp
+    cornerRadius: Dp = 999.dp,
+    loading: Boolean = false
 ) {
     val palette = tcCurrentPalette()
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier.height(height)
             .then(
-                if (enabled) Modifier.tcPressableGlass(
+                if (loading) Modifier.tcGlassSurface(
+                    shape, darkSurface = !white, strong = white, small = true
+                ) else if (enabled) Modifier.tcPressableGlass(
                     shape, onClick, enabled = true,
                     darkSurface = !white, strong = white, small = true, pressedScale = 0.965f
                 ) else Modifier.tcGlassSurface(
@@ -1781,18 +1788,32 @@ fun TcBlackPill(
             .padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text,
-            color = when {
-                !enabled && cornerRadius < 999.dp -> Color(0xFF7C8794)
-                !enabled -> Color(0xFF5D6B7A)
-                white -> palette.ink
-                else -> palette.selectedFg
-            },
-            fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-fontSize * 0.01f).sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
+        val fg = when {
+            loading && white -> palette.ink
+            loading -> palette.selectedFg
+            !enabled && cornerRadius < 999.dp -> Color(0xFF7C8794)
+            !enabled -> Color(0xFF5D6B7A)
+            white -> palette.ink
+            else -> palette.selectedFg
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (loading) {
+                CircularProgressIndicator(
+                    color = fg,
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    trackColor = fg.copy(alpha = 0.35f)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                text,
+                color = fg,
+                fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-fontSize * 0.01f).sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

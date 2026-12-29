@@ -135,10 +135,16 @@ private suspend fun tcDownloadUpdate(
     onProgress: (Int) -> Unit
 ): File = withContext(Dispatchers.IO) {
     val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-    val out = File(dir, "TeleCloud-${info.versionName}.apk")
+    // Remote version text must never shape a path outside the updates dir.
+    val safeVersion = info.versionName.filter { it.isLetterOrDigit() || it == '.' || it == '-' }
+    val out = File(dir, "TeleCloud-${safeVersion.ifBlank { "update" }}.apk")
     var url = info.downloadUrl
     var redirects = 0
     while (true) {
+        // Update APKs only ever come over HTTPS, including every redirect hop.
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            throw IllegalStateException("Update download must use HTTPS")
+        }
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 60000

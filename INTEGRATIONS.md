@@ -1,3 +1,53 @@
-# Integrations
+# TeleCloud — Integrations
 
-Telegram/TDLib, GitHub releases/update check Niczzxo/TeleCloud, WorkManager, MediaStore. Share-links bot/server pending owner decision.
+## 1. Telegram / TDLib (core integration)
+Official TDLib Java/JNI (org.drinkless.tdlib), built in CI from a
+pinned upstream revision, native libs packaged per ABI (arm64-v8a
+release). Boost Software License 1.0 (licenses/TDLIB_BOOST_LICENSE_1_0.txt).
+Used for auth, rooms/topics, chat-folder tab, upload/download, own-
+chats discovery. Bot API is never used. API ID/Hash injected from CI
+secrets at build time; users sign in with phone + OTP + optional 2SV.
+
+## 2. GitHub (build, release, updates)
+- GitHub Actions workflow `android.yml`: TDLib build + cache, APK
+  build, package/signing/ABI verification, artifact upload, release
+  asset publish.
+- In-app update popup reads GitHub (main-branch version in
+  app/build.gradle.kts + latest release asset) via HTTPS; download
+  installs through FileProvider. No GitHub token in the app.
+
+## 3. Android platform
+- MediaStore + READ_MEDIA_IMAGES/VIDEO/AUDIO (+ selected-photos) for
+  backup discovery; Storage Access Framework for user-picked folders
+  with persisted permission; MANAGE_EXTERNAL_STORAGE only for Files
+  tab file-manager browsing, user-granted in Settings.
+- WorkManager (AutoSyncWorker) + boot/package-replaced receiver for
+  always-on background backup of selected Image/Video/Audio-Music.
+- Foreground services: media playback (PlaybackService) and data sync;
+  notifications for backup/player; PiP for video; Android Keystore
+  for TDLib DB key wrapping; FileProvider for open/share/install.
+
+## 4. Libraries (app/build.gradle.kts)
+Compose BOM 2025.10.00, Material 3, material-icons-extended,
+activity-compose, lifecycle-runtime, core-ktx, documentfile,
+work-runtime-ktx, ML Kit face-detection 16.1.7 (on-device People
+grouping), commons-compress 1.28.0 + xz 1.10 + junrar 7.5.5 (archives).
+JUnit 4 for unit tests. No ads, analytics, billing or crash SDKs —
+paid features are free and user data stays in Telegram/on device.
+
+## 5. Bundled assets
+Manrope font family (OFL, assets/licenses/MANROPE-OFL.txt) and
+TeleCloud logo artwork, both stored base64 in repo and decoded by
+Gradle preBuild tasks into res/. Logo also set as Telegram room photo.
+
+## 6. Not integrated (by design)
+No cloud storage vendor, no TeleCloud backend, no Bot API, no social
+login, no payment provider, no MCP endpoint in the APK (see MCP.md).
+Desktop (`desktop/`, Node) and Apple (`apple/`, Swift Package) trees
+are separate experiments, not integrated into the Android release.
+
+## 7. Integration failure behaviour
+Telegram flood-wait, missing permission, missing login or an invalid
+room (e.g. old channel) change status text honestly and keep pending
+work queued; nothing uploads to a fallback location silently, and
+backup never falls back to Saved Messages.

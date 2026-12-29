@@ -19,7 +19,7 @@ An Android cloud-file-manager project inspired by the supplied TeleCloud UI refe
 - [x] Backup and gallery-specific workflows
 - [x] TeleCloud v0.4.3: forum groups with topics, People grouping, encrypted Vault, subtitles, PiP, background audio
 
-**Current status:** Local device folder browsing is implemented using Android's Storage Access Framework. The app only receives access to the folder the user explicitly selects; it does not request broad all-files permission. The Connect Telegram screen asks only for a country calling code and phone number; login code and optional Two-Step Verification password follow. The app-wide Telegram API ID and API Hash are supplied to GitHub Actions from repository secrets and are not requested from each user. The official Telegram TDLib Java/JNI engine is built from the pinned upstream TDLib source in GitHub Actions and packaged into the APK. The Connect Telegram screen is wired for phone-number login, OTP verification and 2-Step Verification. Saved Messages browsing now supports loading older pages in batches of 100 messages, and file upload/download/delete controls are wired to TDLib. Supported file previews currently include documents, videos, audio, animations, photos and voice notes. Email verification and new-account registration are still follow-up work. The APK build must complete successfully before the new authentication flow can be tested on a device.
+**Current status:** Local device folder browsing is implemented using Android's Storage Access Framework. The app only receives access to the folder the user explicitly selects; it requests MANAGE_EXTERNAL_STORAGE for full-device backup scanning (owner-approved; see AUTH_SECURITY.md). The Connect Telegram screen asks only for a country calling code and phone number; login code and optional Two-Step Verification password follow. The app-wide Telegram API ID and API Hash are supplied to GitHub Actions from repository secrets and are not requested from each user. The official Telegram TDLib Java/JNI engine is built from the pinned upstream TDLib source in GitHub Actions and packaged into the APK. The Connect Telegram screen is wired for phone-number login, OTP verification and 2-Step Verification. Saved Messages browsing now supports loading older pages in batches of 100 messages, and file upload/download/delete controls are wired to TDLib. Supported file previews currently include documents, videos, audio, animations, photos and voice notes. Email verification and new-account registration are still follow-up work. The APK build must complete successfully before the new authentication flow can be tested on a device.
 
 ## Build
 
@@ -53,3 +53,16 @@ TeleCloud builds the official [Telegram TDLib](https://github.com/tdlib/td) Andr
 
 ## Project docs
 PRD.md DESIGN.md ARCHITECTURE.md DATABASE.md API.md AGENTS.md PLAN.md SETUP.md FEATURES.md AUTH_SECURITY.md MCP.md INTEGRATIONS.md TESTING.md DEBUGGING.md
+
+## Current version
+v0.5.3 (versionCode 19). Core storage is 6 private Telegram forum
+groups (All Backup, Photos, Videos, Audio, Documents, Others) under a
+TeleCloud chat-folder tab — never channels. Home follows the reference
+(black card, Upload/Folder/Sync-folder cards, New) with the Telegram
+name/profile header; only own created groups/channels plus TeleCloud
+folders show. Background auto-backup covers selected Image, Video and
+Audio-Music (all data, no miss, deduped); Document/Others are manual.
+Select options, create group/channel, update popup and free paid
+features are included. Motion stays light and APK size low. Release
+flow: skill-follow, test, then release; solved only after owner device
+confirmation. See the 15 project docs listed above for detail.
