@@ -989,7 +989,7 @@ fun ToolsScreen(
             "Offline folder", "Space cleaner", "Offline saved",
             "Image text search", "Document search", "Document scanner",
             "One-tap organise", "Batch rename", "Tags + favourites",
-            "Transfer queue", "Storage chart"
+            "Transfer queue", "Storage chart", "Archive old files"
         ),
         "Share & transfer" to listOf(
             "Nearby Share", "QR share", "WiFi transfer", "Password ZIP",
@@ -1003,7 +1003,8 @@ fun ToolsScreen(
             "Backup health", "Smart backup", "Version history",
             "Note + reminder", "Folder comments", "Phone migration",
             "Phone restore", "Weekly report", "Backup guard",
-            "Fingerprint lock"
+            "Fingerprint lock", "Dark schedule", "Fingerprint app lock",
+            "File history"
         )
     ).map { (label, actions) ->
         label to actions.mapNotNull { action ->
