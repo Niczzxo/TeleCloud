@@ -518,8 +518,14 @@ fun setAutoBackupEnabled(context: Context, enabled: Boolean): Boolean {
  * so always-on backup runs without the user opening Settings.
  */
 fun ensureAutoSyncRunning(context: Context) {
-    AutoSyncScheduler.schedule(context)
-    AutoSyncScheduler.syncNow(context, force = false)
+    // v0.5.5: scheduling must never crash app startup; the next
+    // app-open / login retries it.
+    try {
+        AutoSyncScheduler.schedule(context)
+        AutoSyncScheduler.syncNow(context, force = false)
+    } catch (e: Exception) {
+        TcLog.w("autosync_schedule", e)
+    }
 }
 
 /**

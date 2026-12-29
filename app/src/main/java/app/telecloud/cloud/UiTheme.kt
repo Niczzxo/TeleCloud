@@ -2688,6 +2688,9 @@ fun TcBottomSheet(
     scrollable: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    // v0.5.5 crash fix: a hidden sheet must compose nothing. Dozens of
+    // full-screen hidden sheets could OOM/crash lower-RAM phones.
+    if (!visible) return
     val palette = tcCurrentPalette()
     val animationsEnabled = LocalTcAnimationsEnabled.current
     val density = LocalDensity.current

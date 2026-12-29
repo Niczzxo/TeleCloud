@@ -1460,60 +1460,60 @@ fun ToolsScreen(
         }
     }
 
-    SpaceCleanerSheet(extraSheet == "Space cleaner") { extraSheet = null }
-    OfflineSavedSheet(extraSheet == "Offline saved") { extraSheet = null }
-    OcrSheet(extraSheet == "Image text search", false) { extraSheet = null }
-    OcrSheet(extraSheet == "Document scanner", true) { extraSheet = null }
-    DocumentSearchSheet(extraSheet == "Document search") { extraSheet = null }
-    OrganiseSheet(extraSheet == "One-tap organise") { extraSheet = null }
-    WifiTransferSheet(extraSheet == "WiFi transfer") { extraSheet = null }
-    BatchRenameSheet(extraSheet == "Batch rename") { extraSheet = null }
-    TagsFavouriteSheet(extraSheet == "Tags + favourites") { extraSheet = null }
-    TransferQueueSheet(extraSheet == "Transfer queue") { extraSheet = null }
-    StorageChartSheet(extraSheet == "Storage chart") { extraSheet = null }
-    ImageToPdfSheet(extraSheet == "Image to PDF") { extraSheet = null }
-    VideoToAudioSheet(extraSheet == "Video to audio") { extraSheet = null }
-    PasswordZipSheet(extraSheet == "Password ZIP") { extraSheet = null }
-
-    AiImageSearchSheet(extraSheet == "AI image search") { extraSheet = null }
-    AutoAlbumSheet(extraSheet == "Auto album", false) { extraSheet = null }
-    AutoAlbumSheet(extraSheet == "Location album", true) { extraSheet = null }
-    VersionHistorySheet(extraSheet == "Version history") { extraSheet = null }
-    SmartBackupSheet(extraSheet == "Smart backup") { extraSheet = null }
-    OfflineFolderSheet(extraSheet == "Offline folder") { extraSheet = null }
-    NoteReminderSheet(extraSheet == "Note + reminder") { extraSheet = null }
-    SharedCommentSheet(extraSheet == "Folder comments") { extraSheet = null }
-    AutoSubtitleSheet(extraSheet == "Auto subtitle") { extraSheet = null }
-    BackgroundChangeSheet(extraSheet == "Background change") { extraSheet = null }
-    PhoneMigrationSheet(extraSheet == "Phone migration") { extraSheet = null }
-
-    MemoriesSheet(extraSheet == "Memories") { extraSheet = null }
-    ScreenshotsSheet(extraSheet == "Screenshots") { extraSheet = null }
-    SmallerVideoSheet(extraSheet == "Smaller video copy") { extraSheet = null }
-    ResumeSheet(extraSheet == "Resume position") { extraSheet = null }
-
-    PhoneRestoreSheet(extraSheet == "Phone restore") { extraSheet = null }
-    FamilyAlbumSheet(extraSheet == "Family album") { extraSheet = null }
-    QrPrintCardSheet(extraSheet == "QR print card") { extraSheet = null }
-    WeeklyReportSheet(extraSheet == "Weekly report") { extraSheet = null }
-    IdentityFolderSheet(extraSheet == "NID / passport") { extraSheet = null }
-    ReceiptExpenseSheet(extraSheet == "Receipt expense") { extraSheet = null }
-    BackupGuardSheet(extraSheet == "Backup guard") { extraSheet = null }
-    FingerprintLockSheet(extraSheet == "Fingerprint lock") { extraSheet = null }
-    ArchiveOldSheet(extraSheet == "Archive old files") { extraSheet = null }
-
-    BackupHealthSheet(extraSheet == "Backup health") { extraSheet = null }
-    PreviewFormatsSheet(extraSheet == "Preview formats") { extraSheet = null }
-    PdfSearchBookmarkSheet(extraSheet == "PDF bookmark") { extraSheet = null }
-    PhotoEditSheet(extraSheet == "Photo edit") { extraSheet = null }
-    VideoTrimSheet(extraSheet == "Video trim") { extraSheet = null }
-    AudioPlaylistSheet(extraSheet == "Audio playlist") { extraSheet = null }
-    FolderSizeRecentSheet(extraSheet == "Folder size + recent") { extraSheet = null }
-    FileHistorySheet(extraSheet == "File history") { extraSheet = null }
-    DarkScheduleSheet(extraSheet == "Dark schedule") { extraSheet = null }
-    FingerprintAppLockSheet(extraSheet == "Fingerprint app lock") { extraSheet = null }
-    PerformanceSheet(extraSheet == "High speed") { extraSheet = null }
-
+    // v0.5.5 crash fix: compose only the selected extra sheet.
+    // Previously all ~45 sheets composed at once (each a full-screen
+    // BoxWithConstraints + launchers), which could OOM/crash on open.
+    when (extraSheet) {
+        "Space cleaner" -> SpaceCleanerSheet(true) { extraSheet = null }
+        "Offline saved" -> OfflineSavedSheet(true) { extraSheet = null }
+        "Image text search" -> OcrSheet(true, false) { extraSheet = null }
+        "Document scanner" -> OcrSheet(true, true) { extraSheet = null }
+        "Document search" -> DocumentSearchSheet(true) { extraSheet = null }
+        "One-tap organise" -> OrganiseSheet(true) { extraSheet = null }
+        "WiFi transfer" -> WifiTransferSheet(true) { extraSheet = null }
+        "Batch rename" -> BatchRenameSheet(true) { extraSheet = null }
+        "Tags + favourites" -> TagsFavouriteSheet(true) { extraSheet = null }
+        "Transfer queue" -> TransferQueueSheet(true) { extraSheet = null }
+        "Storage chart" -> StorageChartSheet(true) { extraSheet = null }
+        "Image to PDF" -> ImageToPdfSheet(true) { extraSheet = null }
+        "Video to audio" -> VideoToAudioSheet(true) { extraSheet = null }
+        "Password ZIP" -> PasswordZipSheet(true) { extraSheet = null }
+        "AI image search" -> AiImageSearchSheet(true) { extraSheet = null }
+        "Auto album" -> AutoAlbumSheet(true, false) { extraSheet = null }
+        "Location album" -> AutoAlbumSheet(true, true) { extraSheet = null }
+        "Version history" -> VersionHistorySheet(true) { extraSheet = null }
+        "Smart backup" -> SmartBackupSheet(true) { extraSheet = null }
+        "Offline folder" -> OfflineFolderSheet(true) { extraSheet = null }
+        "Note + reminder" -> NoteReminderSheet(true) { extraSheet = null }
+        "Folder comments" -> SharedCommentSheet(true) { extraSheet = null }
+        "Auto subtitle" -> AutoSubtitleSheet(true) { extraSheet = null }
+        "Background change" -> BackgroundChangeSheet(true) { extraSheet = null }
+        "Phone migration" -> PhoneMigrationSheet(true) { extraSheet = null }
+        "Memories" -> MemoriesSheet(true) { extraSheet = null }
+        "Screenshots" -> ScreenshotsSheet(true) { extraSheet = null }
+        "Smaller video copy" -> SmallerVideoSheet(true) { extraSheet = null }
+        "Resume position" -> ResumeSheet(true) { extraSheet = null }
+        "Phone restore" -> PhoneRestoreSheet(true) { extraSheet = null }
+        "Family album" -> FamilyAlbumSheet(true) { extraSheet = null }
+        "QR print card" -> QrPrintCardSheet(true) { extraSheet = null }
+        "Weekly report" -> WeeklyReportSheet(true) { extraSheet = null }
+        "NID / passport" -> IdentityFolderSheet(true) { extraSheet = null }
+        "Receipt expense" -> ReceiptExpenseSheet(true) { extraSheet = null }
+        "Backup guard" -> BackupGuardSheet(true) { extraSheet = null }
+        "Fingerprint lock" -> FingerprintLockSheet(true) { extraSheet = null }
+        "Archive old files" -> ArchiveOldSheet(true) { extraSheet = null }
+        "Backup health" -> BackupHealthSheet(true) { extraSheet = null }
+        "Preview formats" -> PreviewFormatsSheet(true) { extraSheet = null }
+        "PDF bookmark" -> PdfSearchBookmarkSheet(true) { extraSheet = null }
+        "Photo edit" -> PhotoEditSheet(true) { extraSheet = null }
+        "Video trim" -> VideoTrimSheet(true) { extraSheet = null }
+        "Audio playlist" -> AudioPlaylistSheet(true) { extraSheet = null }
+        "Folder size + recent" -> FolderSizeRecentSheet(true) { extraSheet = null }
+        "File history" -> FileHistorySheet(true) { extraSheet = null }
+        "Dark schedule" -> DarkScheduleSheet(true) { extraSheet = null }
+        "Fingerprint app lock" -> FingerprintAppLockSheet(true) { extraSheet = null }
+        "High speed" -> PerformanceSheet(true) { extraSheet = null }
+    }
     if (compressSheetOpen) {
         TcBottomSheetDialog(onDismiss = { compressSheetOpen = false }) {
             Text(

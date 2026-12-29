@@ -107,3 +107,8 @@ ShareLinks.kt (Telegram message/invite links, QR via ZXing core), Quality.kt (Tc
   photo edit crop/filter, video trim, audio playlist, folder size + recent,
   file history, dark schedule, fingerprint app lock, high-speed performance measure.
   Performance: lazy lists, downscaled previews, hash dedupe, changed-only backup.
+
+## v0.5.5 crash fix
+- Tools composes only the selected extra sheet; hidden TcBottomSheet composes nothing (49 sheets previously composed at once, OOM/crash risk on Mi 11 Lite).
+- AutoSync scheduling guarded so it cannot crash startup.
+- Not device-verified until owner confirms on Mi 11 Lite.
