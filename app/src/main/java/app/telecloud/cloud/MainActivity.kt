@@ -933,7 +933,7 @@ private fun TeleCloudApp() {
             TelegramStorage.get(context).ensureStorage(
                 onProgress = { progress ->
                     telegramAuthState.value = telegramAuthState.value.copy(
-                        message = "TeleCloud storage: ${progress.message}"
+                        message = SetupErrorText.short(progress.message)
                     )
                 }
             ) { ensured ->
@@ -944,8 +944,7 @@ private fun TeleCloudApp() {
                                 if (ensured.value.chatFolderWarning.isNotBlank())
                                     " Tab: ${ensured.value.chatFolderWarning}" else ""
                         is StorageResult.Failure ->
-                            "TeleCloud storage setup: ${ensured.message} " +
-                                "TeleCloud will retry automatically when you open Cloud."
+                            SetupErrorText.short(ensured.message)
                     }
                 )
             }
@@ -5260,7 +5259,8 @@ private fun SavedMessagesScreen(
     val failureMessage = state.message.takeIf { message ->
         message.contains("failed", true) ||
             message.contains("could not", true) ||
-            message.contains("error", true)
+            message.contains("error", true) ||
+            message.contains("paused by Telegram", true)
     }.orEmpty()
 
     @Composable
@@ -5867,8 +5867,12 @@ private fun SavedMessagesScreen(
             }
         }
         if (failureMessage.isNotBlank()) {
+            // One short calm line, never a red error wall.
             Spacer(Modifier.height(12.dp))
-            Text(failureMessage, color = Color(0xFFB3261E), fontSize = 13.sp)
+            Text(
+                SetupErrorText.short(failureMessage),
+                color = TcMutedNow, fontSize = 13.sp, maxLines = 2
+            )
         }
 
         if (detail == null) {

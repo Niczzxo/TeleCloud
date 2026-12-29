@@ -192,6 +192,17 @@ internal val TELEGRAM_SERVICE_MESSAGE_TYPES = setOf(
  * otherwise it is kept for migration and reported exactly.
  */
 class ForumGroupCreator(
+    /**
+     * Called synchronously the moment a chat id exists: right after
+     * CreateNewBasicGroupChat returns, and again right after the
+     * basic group is upgraded (the chat id changes), BEFORE the
+     * forum toggle / marker / topic / logo steps. The caller
+     * persists it per room key immediately, so a flood wait or a
+     * killed process mid-creation resumes THIS chat on retry
+     * instead of creating a new basic group every attempt (the
+     * dozens-of-duplicate-All-Backup-groups bug).
+     */
+    private val onChatIdKnown: (Long) -> Unit = {},
     private val send: (
         TdApi.Function<*>,
         (TdApi.Object?, String?) -> Unit
@@ -238,7 +249,11 @@ class ForumGroupCreator(
                         error ?: "Telegram did not return the new group."
                     )
                 )
-                else -> send(TdApi.GetChat(created.chatId)) { chatResult, chatError ->
+                else -> {
+                    // Persist BEFORE any further step: from here on a
+                    // retry must resume this exact chat.
+                    onChatIdKnown(created.chatId)
+                    send(TdApi.GetChat(created.chatId)) { chatResult, chatError ->
                     val chat = chatResult as? TdApi.Chat
                     when {
                         chat == null -> callback(
@@ -271,6 +286,7 @@ class ForumGroupCreator(
                             )
                         )
                     }
+                    }
                 }
             }
         }
@@ -297,6 +313,13 @@ class ForumGroupCreator(
                     }
                 send(upgrade) { result, error ->
                     val upgraded = result as? TdApi.Chat
+                    // The chat id changed on upgrade: persist the new
+                    // id BEFORE the forum toggle/marker, so a flood
+                    // wait there resumes this supergroup, not a new
+                    // basic group.
+                    if (upgraded != null && upgraded.id != 0L) {
+                        onChatIdKnown(upgraded.id)
+                    }
                     when {
                         upgraded == null -> callback(
                             Outcome(
@@ -542,23 +565,117 @@ class ForumGroupCreator(
     }
 }
 
-/** One short, calm setup error: deduped sentences, hard length cap. */
+/**
+ * Telegram flood-wait parsing and the one calm status line shown
+ * for it. Pure Kotlin so it is JVM testable. A flood wait is never
+ * retried early: the caller persists [nextRetryAtMs] and setup
+ * mutations stay paused until that time (see TelegramStorage).
+ */
+object TelegramFloodWait {
+    private val retryAfter = Regex(
+        """retry after (\d+)""", RegexOption.IGNORE_CASE
+    )
+    private val floodWaitCode = Regex(
+        """FLOOD_WAIT_(\d+)""", RegexOption.IGNORE_CASE
+    )
+    private val calmMinutes = Regex(
+        """Retrying in about (\d+) min""", RegexOption.IGNORE_CASE
+    )
+
+    fun isFlood(message: String?): Boolean {
+        if (message.isNullOrBlank()) return false
+        return message.contains("Too Many Requests", ignoreCase = true) ||
+            message.contains("FLOOD_WAIT", ignoreCase = true) ||
+            message.contains("flood wait", ignoreCase = true) ||
+            message.contains("paused by Telegram", ignoreCase = true) ||
+            retryAfter.containsMatchIn(message)
+    }
+
+    /** Seconds Telegram asked us to wait, or null when not stated. */
+    fun retryAfterSeconds(message: String?): Long? {
+        if (message.isNullOrBlank()) return null
+        retryAfter.find(message)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { return it }
+        floodWaitCode.find(message)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { return it }
+        calmMinutes.find(message)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { return it * 60L }
+        return null
+    }
+
+    /** Epoch ms before which no setup mutation may be attempted. */
+    fun nextRetryAtMs(nowMs: Long, message: String?): Long {
+        val seconds = retryAfterSeconds(message) ?: DEFAULT_WAIT_SECONDS
+        // Small buffer so the retry lands after Telegram's window.
+        return nowMs + seconds.coerceAtLeast(1L) * 1000L + BUFFER_MS
+    }
+
+    const val DEFAULT_WAIT_SECONDS = 60L
+    const val BUFFER_MS = 2000L
+
+    fun isPaused(nowMs: Long, nextRetryAtMs: Long): Boolean =
+        nextRetryAtMs > nowMs
+
+    fun remainingMs(nowMs: Long, nextRetryAtMs: Long): Long =
+        (nextRetryAtMs - nowMs).coerceAtLeast(0L)
+
+    /**
+     * The single calm status line, e.g. "All Backup setup paused by
+     * Telegram. Retrying in about 14 min." [roomTitle] may carry the
+     * TeleCloud prefix; it is shown without it.
+     */
+    fun calmMessage(roomTitle: String?, waitSeconds: Long?): String {
+        val room = roomTitle?.trim()
+            ?.removePrefix("TeleCloud ")?.takeIf { it.isNotBlank() }
+        val subject = if (room != null) "$room setup" else "TeleCloud setup"
+        val seconds = waitSeconds?.takeIf { it > 0 }
+        return if (seconds == null) {
+            "$subject paused by Telegram. Retrying automatically."
+        } else if (seconds < 90L) {
+            "$subject paused by Telegram. Retrying in about a minute."
+        } else {
+            val minutes = (seconds + 59L) / 60L
+            "$subject paused by Telegram. Retrying in about $minutes min."
+        }
+    }
+
+    fun calmMessageForRemaining(roomTitle: String?, remainingMs: Long): String =
+        calmMessage(roomTitle, (remainingMs + 999L) / 1000L)
+}
 
 /**
- * Automatic setup retry policy (v0.4.8): the owner must never run
- * storage setup by hand. When setup ends with a group still missing
+ * Automatic setup retry policy: the owner must never run storage
+ * setup by hand. When setup ends with a group still missing
  * (mapping lost on reinstall/update, TDLib not ready yet at login,
- * chat index still loading), setup retries itself with backoff.
- * A failure with all 6 groups present (logo/tab only) is reported
- * with its exact reason instead of looping the whole setup.
+ * chat index still loading), setup retries itself with exponential
+ * backoff. A flood wait overrides the backoff entirely: the next
+ * attempt is scheduled at Telegram's retry-after time, never on
+ * the old 1.5/3/6 second hammering that created duplicate groups
+ * and deepened the flood. A failure with all 6 groups present
+ * (logo/tab only) is reported instead of looping the whole setup.
  */
 object AutoSetupRetry {
     const val MAX_ATTEMPTS = 4
     fun shouldRetry(attempt: Int, layoutIsSetUp: Boolean): Boolean =
         attempt < MAX_ATTEMPTS && !layoutIsSetUp
+
+    /** Exponential backoff for non-flood failures: 15s, 30s, 60s. */
     fun delayMs(attempt: Int): Long = when (attempt) {
-        1 -> 1500L; 2 -> 3000L; else -> 6000L
+        1 -> 15_000L; 2 -> 30_000L; else -> 60_000L
     }
+
+    /**
+     * Delay before the next attempt. While a flood pause is active
+     * this is the full remaining pause, never the short backoff.
+     */
+    fun retryDelayMs(attempt: Int, nowMs: Long, nextRetryAtMs: Long): Long =
+        if (TelegramFloodWait.isPaused(nowMs, nextRetryAtMs)) {
+            TelegramFloodWait.remainingMs(nowMs, nextRetryAtMs) +
+                TelegramFloodWait.BUFFER_MS
+        } else {
+            delayMs(attempt)
+        }
+
     fun selfCheck(): List<String> {
         val failed = mutableListOf<String>()
         if (!shouldRetry(1, false)) failed.add("missing group must auto-retry")
@@ -566,12 +683,83 @@ object AutoSetupRetry {
         if (shouldRetry(1, true)) failed.add("set-up layout must not loop")
         if (delayMs(1) >= delayMs(2) || delayMs(2) >= delayMs(3))
             failed.add("backoff must grow")
+        if (delayMs(1) < 10_000L)
+            failed.add("backoff must not hammer Telegram")
+        val floodDelay = retryDelayMs(1, 0L, 823_000L)
+        if (floodDelay < 823_000L)
+            failed.add("flood retry must wait the full retry-after")
         return failed
     }
 }
 
+/**
+ * Which chat a room retry resumes, in order: the mapped chat, then
+ * the persisted half-finished chat (created/upgraded by an earlier
+ * attempt that then hit a flood wait), then pending old ids. A new
+ * group may be created only when none of these and no proven
+ * existing group by title exists.
+ */
+object HalfFinishedRoom {
+    fun resumeOrder(
+        mappedChatId: Long,
+        halfFinishedChatId: Long,
+        pendingOldIds: List<Long>
+    ): List<Long> =
+        (listOf(mappedChatId, halfFinishedChatId) + pendingOldIds)
+            .filter { it != 0L }.distinct()
+
+    fun shouldCreateNew(
+        resumeCandidates: List<Long>,
+        provenExistingByTitle: Int,
+        chatIndexComplete: Boolean
+    ): Boolean =
+        resumeCandidates.isEmpty() && provenExistingByTitle == 0 &&
+            chatIndexComplete
+}
+
+/**
+ * Eligibility for deleting a duplicate TeleCloud group outright.
+ * Only a proven-empty duplicate may be deleted: exact title, the
+ * TeleCloud description marker, creator proof, not the chosen
+ * keeper, and a complete history check showing service messages
+ * only (no user files/messages). Anything else goes through file
+ * migration first and is never deleted with files in it.
+ */
+object DuplicateGroupCleanup {
+    /** Deletions per setup run; the rest continue on the next run. */
+    const val MAX_DELETES_PER_RUN = 5
+    /** Pause between deletions so cleanup itself cannot flood. */
+    const val DELETE_DELAY_MS = 1200L
+    /** Delay before the automatic continuation run. */
+    const val CONTINUATION_DELAY_MS = 90_000L
+
+    fun isEligible(
+        exactTitle: Boolean,
+        hasTeleCloudMarker: Boolean,
+        creatorProven: Boolean,
+        isKeeper: Boolean,
+        historyComplete: Boolean,
+        userMessageCount: Int
+    ): Boolean =
+        exactTitle && hasTeleCloudMarker && creatorProven && !isKeeper &&
+            historyComplete && userMessageCount == 0
+}
+
+/** One short, calm setup error: deduped sentences, hard length cap. */
 object SetupErrorText {
+    private val roomTitle = Regex(
+        """TeleCloud (Photos|Videos|Audio|Documents|Others|All Backup)"""
+    )
+
     fun short(message: String): String {
+        if (TelegramFloodWait.isFlood(message)) {
+            // One calm line, never the raw flood wall repeated per
+            // room/phase. The room named in the message wins.
+            val room = roomTitle.find(message)?.groupValues?.get(1)
+            return TelegramFloodWait.calmMessage(
+                room, TelegramFloodWait.retryAfterSeconds(message)
+            )
+        }
         val sentences = message.split(Regex("(?<=\\.)\\s+"))
             .map { it.trim() }.filter { it.isNotBlank() }
         val deduped = sentences.distinctBy {
@@ -906,7 +1094,13 @@ data class RoomOutcome(
  * only when files/messages could not be copied and remain solely in
  * an old channel; a kept channel whose files are safely copied is
  * reported in [status] without failing setup. */
-data class MigrationOutcome(val status: String, val failed: Boolean)
+data class MigrationOutcome(
+    val status: String,
+    val failed: Boolean,
+    /** Proven-empty duplicates remain past this run's small batch;
+     * an automatic continuation run is scheduled by the caller. */
+    val deferredCleanup: Boolean = false
+)
 
 /** A user folder mapped to a forum topic inside a category room. */
 data class FolderTopicMapping(
@@ -1117,6 +1311,129 @@ class TelegramStorage(
     /** True once every room + All Backup exist (chat-folder tab optional). */
     fun isSetUp(): Boolean = layout().isSetUp
 
+
+    // ---------- half-finished rooms + flood pause (persisted) ----------
+
+    /**
+     * Chat id of a room whose creation started but did not finish
+     * (flood wait at upgrade/forum-toggle/marker/topic/logo, or the
+     * process died). Persisted per room key the moment the chat
+     * exists; a retry resumes this chat instead of creating a new
+     * basic group on every attempt.
+     */
+    fun halfFinishedRoomChatId(roomKey: String): Long = try {
+        JSONObject(
+            prefs.getString("half_finished_room_chat_ids", "{}") ?: "{}"
+        ).optLong(roomKey, 0L)
+    } catch (_: Exception) { 0L }
+
+    /** Synchronous commit: this must survive an immediate kill. */
+    private fun persistHalfFinishedRoom(roomKey: String, chatId: Long) {
+        if (chatId == 0L) return
+        val raw = try {
+            JSONObject(
+                prefs.getString("half_finished_room_chat_ids", "{}") ?: "{}"
+            )
+        } catch (_: Exception) { JSONObject() }
+        if (raw.optLong(roomKey, 0L) == chatId) return
+        raw.put(roomKey, chatId)
+        prefs.edit()
+            .putString("half_finished_room_chat_ids", raw.toString())
+            .commit()
+    }
+
+    private fun clearHalfFinishedRoom(roomKey: String, onlyChatId: Long = 0L) {
+        val raw = try {
+            JSONObject(
+                prefs.getString("half_finished_room_chat_ids", "{}") ?: "{}"
+            )
+        } catch (_: Exception) { return }
+        if (!raw.has(roomKey)) return
+        if (onlyChatId != 0L && raw.optLong(roomKey, 0L) != onlyChatId) return
+        raw.remove(roomKey)
+        prefs.edit()
+            .putString("half_finished_room_chat_ids", raw.toString())
+            .commit()
+    }
+
+    /** Epoch ms before which setup mutations are paused (0 = none). */
+    fun setupNextRetryAtMs(): Long =
+        prefs.getLong("setup_next_retry_at_ms", 0L)
+
+    fun floodPauseRemainingMs(nowMs: Long = System.currentTimeMillis()): Long =
+        TelegramFloodWait.remainingMs(nowMs, setupNextRetryAtMs())
+
+    fun isFloodPaused(nowMs: Long = System.currentTimeMillis()): Boolean =
+        TelegramFloodWait.isPaused(nowMs, setupNextRetryAtMs())
+
+    /**
+     * Records a flood wait from any Telegram error, keeping the
+     * latest deadline. Returns the persisted next-retry time, or
+     * the existing one when [message] is not a flood error.
+     */
+    private fun recordFloodWait(message: String?): Long {
+        val existing = setupNextRetryAtMs()
+        if (!TelegramFloodWait.isFlood(message)) return existing
+        // A calm line we produced ourselves carries only rounded
+        // minutes; never let it move a real deadline.
+        if (message?.contains("paused by Telegram", ignoreCase = true) == true &&
+            existing > System.currentTimeMillis()
+        ) {
+            return existing
+        }
+        val now = System.currentTimeMillis()
+        val next = TelegramFloodWait.nextRetryAtMs(now, message)
+        // Re-reporting the same flood error must not extend the
+        // deadline by a whole new window each time.
+        if (existing > now && next <= existing + 60_000L) return existing
+        if (next > existing) {
+            prefs.edit().putLong("setup_next_retry_at_ms", next).commit()
+            return next
+        }
+        return existing
+    }
+
+    private fun clearFloodPause() {
+        if (setupNextRetryAtMs() != 0L) {
+            prefs.edit().remove("setup_next_retry_at_ms").commit()
+        }
+    }
+
+    /** Calm one-line status for the current flood pause. */
+    private fun floodCalmMessage(layout: StorageLayout): String {
+        val missingTitle = StorageCategory.entries
+            .firstOrNull { (layout.roomChatIds[it] ?: 0L) == 0L }?.roomTitle
+            ?: if (layout.allBackupChatId == 0L) ALL_BACKUP_TITLE else null
+        return TelegramFloodWait.calmMessageForRemaining(
+            missingTitle, floodPauseRemainingMs()
+        )
+    }
+
+    @Volatile private var scheduledSetupRetryAtMs: Long = 0L
+
+    /**
+     * Schedules ONE automatic setup run at [atMs] (flood deadline
+     * or duplicate-cleanup continuation), so the tab still updates
+     * to 6/6 and cleanup continues without the owner reopening
+     * anything. Repeated calls for the same/earlier time join it.
+     */
+    private fun scheduleSetupRetry(atMs: Long) {
+        val now = System.currentTimeMillis()
+        val target = maxOf(atMs, now + 1000L)
+        synchronized(setupLock) {
+            if (scheduledSetupRetryAtMs in (now + 1)..target) return
+            scheduledSetupRetryAtMs = target
+        }
+        mainHandler.postDelayed({
+            synchronized(setupLock) {
+                if (scheduledSetupRetryAtMs == target) {
+                    scheduledSetupRetryAtMs = 0L
+                }
+            }
+            if (manager.isAuthorized) ensureStorage { }
+        }, target - now)
+    }
+
     private fun persistLayout(layout: StorageLayout) {
         val rooms = JSONObject()
         layout.roomChatIds.forEach { (category, id) -> rooms.put(category.name, id) }
@@ -1155,7 +1472,8 @@ class TelegramStorage(
         "chat_folder_warning", "topic_cleanup_status", "logo_status",
         "logo_done_chat_ids", "migration_status",
         "verified_group_chat_ids", "pending_channel_migrations",
-        "room_origins", "folder_topics", "migration_copied_message_ids"
+        "room_origins", "folder_topics", "migration_copied_message_ids",
+        "half_finished_room_chat_ids", "setup_next_retry_at_ms"
     )
 
     /**
@@ -1324,7 +1642,14 @@ class TelegramStorage(
     ) {
         if (!manager.isAuthorized) { handler(null, notReadyMessage()); return }
         val sent = manager.sendRaw(function) { result ->
-            if (result is TdApi.Error) handler(null, result.message) else handler(result, null)
+            if (result is TdApi.Error) {
+                // Persist the flood deadline at the source, whichever
+                // setup step hit it, so no retry (this run, the next
+                // ensureStorage call, or after a restart) mutates
+                // anything before Telegram's retry-after time.
+                recordFloodWait(result.message)
+                handler(null, result.message)
+            } else handler(result, null)
         }
         if (!sent) handler(null, notReadyMessage())
     }
@@ -1398,25 +1723,42 @@ class TelegramStorage(
     ) {
         ensureStorageOnce(onProgress) { result ->
             val partial = (result as? StorageResult.Failure)?.partial
-            if (result is StorageResult.Failure &&
-                AutoSetupRetry.shouldRetry(attempt, partial?.isSetUp == true)
-            ) {
-                // Never ask the owner to run setup: retry automatically.
-                // Adoption is idempotent, so a retry reuses the existing
-                // 6 forum groups and creates only what is truly missing.
-                onProgress(
-                    SetupProgress(
-                        "Setting up your TeleCloud groups automatically. " +
-                            "Your existing groups and files will be reused.",
-                        0, 1
+            when {
+                result is StorageResult.Failure && isFloodPaused() -> {
+                    // Flood wait: NO retry on the short backoff. One
+                    // automatic run is scheduled at Telegram's
+                    // retry-after time; the caller gets the one calm
+                    // status line now instead of a hanging callback
+                    // or a repeated error wall.
+                    val calm = floodCalmMessage(partial ?: layout())
+                    scheduleSetupRetry(
+                        setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
                     )
-                )
-                mainHandler.postDelayed(
-                    { ensureStorageAttempt(attempt + 1, onProgress, callback) },
-                    AutoSetupRetry.delayMs(attempt)
-                )
-            } else {
-                callback(result)
+                    onProgress(SetupProgress(calm, 0, 1, isWarning = true))
+                    callback(StorageResult.Failure(calm, partial))
+                }
+                result is StorageResult.Failure &&
+                    AutoSetupRetry.shouldRetry(attempt, partial?.isSetUp == true) -> {
+                    // Never ask the owner to run setup: retry
+                    // automatically with exponential backoff.
+                    // Adoption is idempotent, so a retry reuses the
+                    // existing 6 forum groups and creates only what
+                    // is truly missing.
+                    onProgress(
+                        SetupProgress(
+                            "Setting up your TeleCloud groups automatically.",
+                            0, 1
+                        )
+                    )
+                    mainHandler.postDelayed(
+                        { ensureStorageAttempt(attempt + 1, onProgress, callback) },
+                        AutoSetupRetry.retryDelayMs(
+                            attempt, System.currentTimeMillis(),
+                            setupNextRetryAtMs()
+                        )
+                    )
+                }
+                else -> callback(result)
             }
         }
     }
@@ -1464,6 +1806,42 @@ class TelegramStorage(
         onProgress: (SetupProgress) -> Unit,
         callback: (StorageResult<StorageLayout>) -> Unit
     ) {
+        // Flood gate: while Telegram's retry-after time is still in
+        // the future, setup attempts NO mutation at all (no group
+        // creation, upgrade, forum toggle, topic, logo, tab edit or
+        // duplicate deletion), however often ensureStorage is
+        // called. One automatic run is scheduled at the deadline;
+        // an already-complete layout is returned as-is.
+        if (isFloodPaused()) {
+            val pausedLayout = layout()
+            val fullyReady = pausedLayout.isSetUp &&
+                pausedLayout.hasDefaultTopics &&
+                pausedLayout.allGroupsVerified &&
+                pausedLayout.hasChatFolderTab &&
+                pausedLayout.chatFolderWarning.isBlank() &&
+                pausedLayout.pendingChannelMigrations.isEmpty() &&
+                pausedLayout.allRoomChatIds.all {
+                    it in pausedLayout.logoDoneChatIds
+                }
+            if (fullyReady) {
+                finishSetup(
+                    StorageResult.Success(pausedLayout), onProgress, callback
+                )
+            } else {
+                scheduleSetupRetry(
+                    setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+                )
+                val calm = floodCalmMessage(pausedLayout)
+                mainHandler.post {
+                    onProgress(SetupProgress(calm, 0, 1, isWarning = true))
+                }
+                finishSetup(
+                    StorageResult.Failure(calm, pausedLayout),
+                    onProgress, callback
+                )
+            }
+            return
+        }
         // The chat index is cached for a few minutes (see
         // loadChatIndex) so repeat setup runs in one process do not
         // reload every chat list; account swaps and setup failures
@@ -1516,7 +1894,10 @@ class TelegramStorage(
             pendingMigrations.values.sumOf { it.size } + 1
         var completedSteps = 0
         fun progress(message: String, warning: Boolean = false) {
-            val event = SetupProgress(message, completedSteps, totalSteps, warning)
+            val event = SetupProgress(
+                SetupErrorText.short(message),
+                completedSteps, totalSteps, warning
+            )
             mainHandler.post {
                 onProgress(event)
                 synchronized(setupLock) { setupProgressListeners.toList() }
@@ -1538,11 +1919,29 @@ class TelegramStorage(
             )
         }
 
+        // A flood wait hit mid-run stops every remaining phase at
+        // once: no further mutation is attempted in this run, the
+        // partial layout (including any half-finished room id) is
+        // already persisted, and one automatic run is scheduled at
+        // Telegram's retry-after time to finish, tab included.
+        fun finishFloodPaused() {
+            persistLayout(snapshot())
+            scheduleSetupRetry(
+                setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+            )
+            val calm = floodCalmMessage(snapshot())
+            progress(calm, warning = true)
+            finishSetup(
+                StorageResult.Failure(calm, snapshot()), onProgress, callback
+            )
+        }
+
         // Last phase, always runs: TeleCloud tab, verified to hold all
         // 6 groups. A tab failure is a warning with the exact Telegram
         // error and what to do, never a fake success; collected earlier
         // failures are reported only after this step has run.
         fun tabPhase() {
+            if (isFloodPaused()) { finishFloodPaused(); return }
             progress("Putting the 6 groups into the \"$CHAT_FOLDER_NAME\" tab")
             ensureChatFolderTab(snapshot(), tabRemoveChatIds) { result ->
                 when (result) {
@@ -1567,6 +1966,7 @@ class TelegramStorage(
                     "TeleCloud tab: not confirmed. $chatFolderWarning"
                 }
                 if (failures.isEmpty()) {
+                    clearFloodPause()
                     progress(
                         if (chatFolderWarning.isBlank())
                             "TeleCloud storage is ready: 6 groups, each with its " +
@@ -1578,10 +1978,8 @@ class TelegramStorage(
                     finishSetup(StorageResult.Success(snapshot()), onProgress, callback)
                 } else {
                     val message = SetupErrorText.short(
-                        failures.distinct().joinToString(" ")
-                    ) + " " + tabOutcome +
-                        " TeleCloud will retry automatically. Groups and topics " +
-                        "already created will be reused, not duplicated."
+                        failures.distinct().joinToString(" ") + " " + tabOutcome
+                    )
                     progress(message, warning = true)
                     finishSetup(
                         StorageResult.Failure(message, snapshot()), onProgress, callback
@@ -1595,7 +1993,9 @@ class TelegramStorage(
         // the tab step. Idempotent: recorded groups are skipped.
         lateinit var logoStep: (Int) -> Unit
         logoStep = { index ->
-            if (index >= work.size) {
+            if (isFloodPaused()) {
+                finishFloodPaused()
+            } else if (index >= work.size) {
                 if (failures.none { it.startsWith("Group logo") }) {
                     logoStatus = "Group logo: TeleCloud logo is set on all 6 groups."
                 }
@@ -1662,6 +2062,7 @@ class TelegramStorage(
         // group topics. Runs after topics exist, before logo and tab,
         // so tab membership is built from the groups only.
         fun migrationPhase() {
+            if (isFloodPaused()) { finishFloodPaused(); return }
             if (migrationSources.isEmpty()) {
                 migrationStatus = "Duplicate check: no old TeleCloud channels " +
                     "or duplicate groups were found. All rooms are groups."
@@ -1694,6 +2095,14 @@ class TelegramStorage(
                 }
             ) { outcome ->
                 migrationStatus = outcome.status
+                if (outcome.deferredCleanup) {
+                    // Small-batch duplicate cleanup continues by
+                    // itself; the owner never has to reopen setup.
+                    scheduleSetupRetry(
+                        System.currentTimeMillis() +
+                            DuplicateGroupCleanup.CONTINUATION_DELAY_MS
+                    )
+                }
                 if (outcome.failed) failures.add(outcome.status)
                 persistLayout(snapshot())
                 progress(outcome.status, warning = outcome.failed)
@@ -1705,6 +2114,7 @@ class TelegramStorage(
         // older version created. Never fails setup; the result is
         // persisted and shown in the setup card exactly as it happened.
         fun cleanupPhase() {
+            if (isFloodPaused()) { finishFloodPaused(); return }
             progress("Checking for extra topics from the older layout")
             cleanupLegacyExtraTopics(snapshot(), sectorTopicIds,
                 onEachChecked = { message ->
@@ -1726,7 +2136,9 @@ class TelegramStorage(
         // here; its files are moved by the migration phase.
         lateinit var folderStep: (Int) -> Unit
         folderStep = { index ->
-            if (index >= foldersToBackfill.size) {
+            if (isFloodPaused()) {
+                finishFloodPaused()
+            } else if (index >= foldersToBackfill.size) {
                 if (genericFoldersWaiting > 0) {
                     progress(
                         "$genericFoldersWaiting folder(s) have no topic yet. " +
@@ -1779,7 +2191,9 @@ class TelegramStorage(
         // Phase 2: the one default topic inside each group.
         lateinit var topicStep: (Int) -> Unit
         topicStep = { index ->
-            if (index >= work.size) {
+            if (isFloodPaused()) {
+                finishFloodPaused()
+            } else if (index >= work.size) {
                 folderStep(0)
             } else {
                 val (roomKey, category, title) = work[index]
@@ -1818,7 +2232,9 @@ class TelegramStorage(
         // by a proper group; it is never used as the room.
         lateinit var roomStep: (Int) -> Unit
         roomStep = { index ->
-            if (index >= work.size) {
+            if (isFloodPaused()) {
+                finishFloodPaused()
+            } else if (index >= work.size) {
                 topicStep(0)
             } else {
                 val (roomKey, category, title) = work[index]
@@ -2002,6 +2418,21 @@ class TelegramStorage(
         callback: (StorageResult<StorageLayout>) -> Unit
     ) {
         val current = layout().copy(accountId = accountId)
+        if (isFloodPaused()) {
+            // Tab edit is a setup mutation: paused like the rest,
+            // resumed automatically at the flood deadline.
+            scheduleSetupRetry(
+                setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+            )
+            val calm = floodCalmMessage(current)
+            mainHandler.post {
+                onProgress(SetupProgress(calm, 0, 1, isWarning = true))
+            }
+            finishSetup(
+                StorageResult.Failure(calm, current), onProgress, callback
+            )
+            return
+        }
         val removeIds = current.pendingChannelMigrations.values.flatten().toSet()
         mainHandler.post {
             onProgress(SetupProgress("Putting the 6 groups into the \"$CHAT_FOLDER_NAME\" tab", 0, 1))
@@ -2039,6 +2470,10 @@ class TelegramStorage(
         title: String,
         callback: (StorageResult<Unit>) -> Unit
     ) {
+        if (isFloodPaused()) {
+            callback(StorageResult.Failure(floodCalmMessage(layout())))
+            return
+        }
         if (chatId == 0L) {
             callback(StorageResult.Failure("The $title group is missing."))
             return
@@ -2129,15 +2564,18 @@ class TelegramStorage(
         waiters.forEach { post(it, result) }
     }
 
-    /** Telegram's real error text, with a plain explanation for flood waits. */
-    private fun friendlyError(raw: String): String = when {
-        raw.contains("FLOOD_WAIT", ignoreCase = true) ||
-            raw.contains("Too Many Requests", ignoreCase = true) ->
-            "Telegram asked to slow down (flood wait): $raw. " +
-                "TeleCloud will retry automatically. Groups and topics already " +
-                "created will be reused, not duplicated."
-        else -> raw
-    }
+    /**
+     * Telegram's real error text; a flood wait becomes the one calm
+     * status line (the raw "Too Many Requests: retry after N" wall
+     * is never shown, and never repeated per room/phase).
+     */
+    private fun friendlyError(raw: String): String =
+        if (TelegramFloodWait.isFlood(raw)) {
+            recordFloodWait(raw)
+            TelegramFloodWait.calmMessageForRemaining(
+                null, floodPauseRemainingMs()
+            )
+        } else raw
 
     private fun isNotFound(error: String): Boolean =
         error.contains("not found", ignoreCase = true) ||
@@ -2276,6 +2714,7 @@ class TelegramStorage(
                         readList(chatList, done)
                     }
                     else -> {
+                        recordFloodWait(error.message)
                         if (firstError == null) firstError = error.message
                         readList(chatList, done)
                     }
@@ -2308,6 +2747,7 @@ class TelegramStorage(
     private fun verifyForumGroup(
         chatId: Long,
         title: String,
+        onChatIdKnown: (Long) -> Unit = {},
         callback: (
             error: String?,
             provedChannel: Boolean,
@@ -2323,7 +2763,7 @@ class TelegramStorage(
                     ), false, 0L
                 )
             } else {
-                ForumGroupCreator { function, handler ->
+                ForumGroupCreator(onChatIdKnown = onChatIdKnown) { function, handler ->
                     send(function, handler)
                 }.upgradeToForumGroup(
                     chat, title,
@@ -2482,6 +2922,7 @@ class TelegramStorage(
         onStatus: (String) -> Unit = {},
         callback: (StorageResult<RoomOutcome>) -> Unit
     ) {
+        val halfFinishedChatId = halfFinishedRoomChatId(roomKey)
         val sources = linkedMapOf<Long, ChannelMigrationSource>()
         val clearedIds = mutableListOf<Long>()
         // Candidate groups by chat id, with whether the mapping or a
@@ -2509,6 +2950,10 @@ class TelegramStorage(
             )
         }
         fun succeed(groupChatId: Long, origin: String) {
+            // Keeper is mapped by the caller now; the half-finished
+            // pointer has done its job and must not resurrect a
+            // duplicate loser on a later run.
+            clearHalfFinishedRoom(roomKey)
             sources.remove(groupChatId)
             if (groupChatId !in clearedIds) clearedIds.add(groupChatId)
             callback(
@@ -2521,6 +2966,23 @@ class TelegramStorage(
             )
         }
         fun createAndVerify() {
+            if (isFloodPaused()) {
+                fail(floodCalmMessage(layout()))
+                return
+            }
+            if (halfFinishedChatId != 0L &&
+                halfFinishedChatId !in clearedIds
+            ) {
+                // A half-finished chat exists but could not be
+                // verified above. Creating another basic group here
+                // is exactly how dozens of duplicates appeared, so
+                // fail and let the retry resume the same chat.
+                fail(
+                    "The \"$title\" group setup is paused and will " +
+                        "resume the same group automatically."
+                )
+                return
+            }
             if (!chatIndexComplete) {
                 fail(
                     "Could not fully check your existing Telegram chats, " +
@@ -2531,9 +2993,17 @@ class TelegramStorage(
                 return
             }
             onStatus("Creating the $title group")
-            createRoom(title) { outcome ->
+            createRoom(roomKey, title) { outcome ->
                 val newChat = outcome.chat
                 if (newChat != null) {
+                    // Belt and braces: the creation hook already
+                    // persisted this id; keep it persisted on any
+                    // failure so the retry resumes, never recreates.
+                    if (outcome.error != null &&
+                        !outcome.verifiedForumGroup
+                    ) {
+                        persistHalfFinishedRoom(roomKey, newChat.id)
+                    }
                     // Keep the cached index truthful so a later
                     // room/retry in this process sees this chat
                     // and never creates a duplicate of it.
@@ -2581,8 +3051,12 @@ class TelegramStorage(
                         if (outcome.error != null) {
                             onStatus(outcome.error)
                         }
-                        verifyForumGroup(newChat.id, title) {
-                                verifyError, provedChannel, verifiedId ->
+                        verifyForumGroup(
+                            newChat.id, title,
+                            onChatIdKnown = { chatId ->
+                                persistHalfFinishedRoom(roomKey, chatId)
+                            }
+                        ) { verifyError, provedChannel, verifiedId ->
                             when {
                                 verifyError == null ->
                                     succeed(verifiedId, "created")
@@ -2663,9 +3137,23 @@ class TelegramStorage(
                 lateinit var probeNext: () -> Unit
                 probeNext = {
                     if (probeIndex >= verified.size) {
+                        // Keeper preference: the group holding files
+                        // first, then the mapped/persisted chat, then
+                        // one already carrying the TeleCloud logo,
+                        // then the most messages. All verified here
+                        // are forum groups (not channels).
                         val keeper = verified.maxWithOrNull(
                             compareBy<Long> { scores[it]?.first ?: 0 }
-                                .thenBy { if (it == existingChatId) 1 else 0 }
+                                .thenBy {
+                                    if (it == existingChatId ||
+                                        it == halfFinishedChatId
+                                    ) 1 else 0
+                                }
+                                .thenBy {
+                                    if (candidateChats[it]?.photo != null ||
+                                        it in layout().logoDoneChatIds
+                                    ) 1 else 0
+                                }
                                 .thenBy { scores[it]?.second ?: 0 }
                         ) ?: verified.first()
                         verified.filter { it != keeper }.forEach { duplicateId ->
@@ -2695,13 +3183,21 @@ class TelegramStorage(
                 probeNext()
             }
             verifyNext = {
-                if (index >= candidates.size) {
+                if (isFloodPaused() && verified.isEmpty()) {
+                    // Verifying may toggle forum mode (a mutation):
+                    // paused means paused, resume after the deadline.
+                    fail(floodCalmMessage(layout()))
+                } else if (index >= candidates.size || isFloodPaused()) {
                     pickKeeper()
                 } else {
                     val candidateId = candidates[index++]
                     onStatus("Verifying the $title group in your Telegram")
-                    verifyForumGroup(candidateId, title) {
-                            verifyError, provedChannel, verifiedId ->
+                    verifyForumGroup(
+                        candidateId, title,
+                        onChatIdKnown = { chatId ->
+                            persistHalfFinishedRoom(roomKey, chatId)
+                        }
+                    ) { verifyError, provedChannel, verifiedId ->
                         when {
                             verifyError == null -> {
                                 // A basic-group candidate was
@@ -2848,8 +3344,13 @@ class TelegramStorage(
         // Direct checks first: mapped chat, then pending old ids.
         // A mapped or pending record is itself proof the app created
         // the chat, so no marker check is needed for these.
-        val directIds = (listOf(existingChatId) + pendingOldIds)
-            .filter { it != 0L }.distinct()
+        // Adopt existing first: mapped chat, then the persisted
+        // half-finished chat from an interrupted creation, then
+        // pending old ids. Creation is reached only when none of
+        // these and no proven exact-title group exists.
+        val directIds = HalfFinishedRoom.resumeOrder(
+            existingChatId, halfFinishedChatId, pendingOldIds
+        )
         var directIndex = 0
         lateinit var checkDirect: () -> Unit
         checkDirect = {
@@ -2877,19 +3378,33 @@ class TelegramStorage(
                                     "group. A proper group will be used and " +
                                     "the channel files moved into it."
                             )
+                            if (chatId == halfFinishedChatId) {
+                                clearHalfFinishedRoom(roomKey, chatId)
+                                clearedIds.add(chatId)
+                            }
                             addSource(chatId, wasMapped = chatId == existingChatId)
                             checkDirect()
                         }
                         chat != null -> {
                             // Mapped/pending chat that cannot hold topics.
+                            if (chatId == halfFinishedChatId) {
+                                clearHalfFinishedRoom(roomKey, chatId)
+                                clearedIds.add(chatId)
+                            }
                             addSource(chatId, wasMapped = chatId == existingChatId)
                             checkDirect()
                         }
                         error != null && isNotFound(error) -> {
+                            // Proven gone: only now may a fresh group
+                            // be created for this room.
+                            if (chatId == halfFinishedChatId) {
+                                clearHalfFinishedRoom(roomKey, chatId)
+                            }
                             clearedIds.add(chatId)
                             checkDirect()
                         }
-                        chatId == existingChatId -> fail(
+                        chatId == existingChatId ||
+                            chatId == halfFinishedChatId -> fail(
                             friendlyError(
                                 error ?: "Could not verify the $title group."
                             )
@@ -3243,6 +3758,10 @@ class TelegramStorage(
         preferDelete: Boolean,
         callback: (String) -> Unit
     ) {
+        if (isFloodPaused()) {
+            callback("paused by Telegram, will retry automatically")
+            return
+        }
         fun close() {
             if (topic.isClosed) { callback("closed"); return }
             val toggle = TdApi.ToggleForumTopicIsClosed().apply {
@@ -3485,6 +4004,13 @@ class TelegramStorage(
         folderColorArgb: Long?,
         callback: (StorageResult<Int>) -> Unit
     ) {
+        if (isFloodPaused()) {
+            scheduleSetupRetry(
+                setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+            )
+            callback(StorageResult.Failure(floodCalmMessage(layout())))
+            return
+        }
         val create = TdApi.CreateForumTopic().apply {
             this.chatId = chatId
             this.name = name
@@ -3517,10 +4043,17 @@ class TelegramStorage(
      * topic and the chat-folder tab are added by setup afterwards.
      */
     private fun createRoom(
+        roomKey: String,
         title: String,
         callback: (ForumGroupCreator.Outcome) -> Unit
     ) {
-        ForumGroupCreator { function, handler ->
+        ForumGroupCreator(
+            onChatIdKnown = { chatId ->
+                // Persisted immediately, before forum toggle/topic/
+                // logo: a flood wait from here resumes this chat.
+                persistHalfFinishedRoom(roomKey, chatId)
+            }
+        ) { function, handler ->
             send(function, handler)
         }.create(
             title,
@@ -3715,6 +4248,12 @@ class TelegramStorage(
         toTopicId: Int?,
         callback: (copiedSourceIds: List<Long>, refused: Int, error: String?) -> Unit
     ) {
+        if (isFloodPaused()) {
+            callback(
+                emptyList(), messageIds.size, floodCalmMessage(layout())
+            )
+            return
+        }
         val forward = TdApi.ForwardMessages().apply {
             chatId = toChatId
             topicId = toTopicId?.let {
@@ -3794,6 +4333,120 @@ class TelegramStorage(
      * retry, and is named exactly in the returned status. User files
      * are never silently deleted.
      */
+    /**
+     * Deletes ONE duplicate group only when it is proven empty and
+     * proven TeleCloud's: exact title, description marker, creator
+     * proof, not the keeper, and a complete history page holding
+     * service messages only. [handled] false means "not eligible
+     * for outright deletion" (has user messages, marker unproven,
+     * a channel, history too long to prove empty): the caller then
+     * runs the normal file-migration path, which copies files
+     * before any deletion and never deletes a group with files.
+     * [stopAll] true on a flood wait: cleanup stops immediately.
+     */
+    private fun tryCleanupEmptyDuplicate(
+        source: ChannelMigrationSource,
+        keeperChatId: Long,
+        callback: (
+            handled: Boolean, note: String, failed: Boolean,
+            stillPending: Boolean, deleted: Boolean, stopAll: Boolean
+        ) -> Unit
+    ) {
+        if (source.sourceKind != "duplicateGroup" ||
+            keeperChatId == 0L || source.oldChatId == keeperChatId
+        ) {
+            callback(false, "", false, true, false, false)
+            return
+        }
+        send(TdApi.GetChat(source.oldChatId)) { result, error ->
+            val chat = result as? TdApi.Chat
+            val type = chat?.type as? TdApi.ChatTypeSupergroup
+            val isGroup = chat != null &&
+                (chat.type is TdApi.ChatTypeBasicGroup ||
+                    (type != null && !type.isChannel))
+            when {
+                chat == null && error != null && isNotFound(error) ->
+                    callback(
+                        true, "", false, false, false, false
+                    )
+                chat == null && isFloodPaused() -> callback(
+                    true, floodCalmMessage(layout()), true, true,
+                    false, true
+                )
+                chat == null || !isGroup ||
+                    chat.title.trim() != source.title ->
+                    callback(false, "", false, true, false, false)
+                else -> proveTeleCloudChat(chat, source.title) { proven, _ ->
+                    when {
+                        proven != true && isFloodPaused() -> callback(
+                            true, floodCalmMessage(layout()), true,
+                            true, false, true
+                        )
+                        proven != true ->
+                            callback(false, "", false, true, false, false)
+                        else -> send(
+                            TdApi.GetChatHistory(
+                                source.oldChatId, 0L, 0, 100, false
+                            )
+                        ) { historyResult, _ ->
+                            val messages =
+                                (historyResult as? TdApi.Messages)
+                                    ?.messages?.toList()
+                            val userMessages = messages
+                                ?.count { !isServiceMessage(it) }
+                            val eligible = messages != null &&
+                                DuplicateGroupCleanup.isEligible(
+                                    exactTitle = chat.title.trim() ==
+                                        source.title,
+                                    hasTeleCloudMarker = true,
+                                    creatorProven = true,
+                                    isKeeper = false,
+                                    historyComplete = messages.size < 100,
+                                    userMessageCount = userMessages ?: -1
+                                )
+                            when {
+                                messages == null && isFloodPaused() ->
+                                    callback(
+                                        true, floodCalmMessage(layout()),
+                                        true, true, false, true
+                                    )
+                                !eligible -> callback(
+                                    false, "", false, true, false, false
+                                )
+                                else -> {
+                                    val delete = TdApi.DeleteChat().apply {
+                                        chatId = source.oldChatId
+                                    }
+                                    send(delete) { _, deleteError ->
+                                        when {
+                                            deleteError == null -> callback(
+                                                true, "", false, false,
+                                                true, false
+                                            )
+                                            isFloodPaused() -> callback(
+                                                true,
+                                                floodCalmMessage(layout()),
+                                                true, true, false, true
+                                            )
+                                            else -> callback(
+                                                true,
+                                                "One empty duplicate " +
+                                                    "\"${source.title}\" " +
+                                                    "group could not be " +
+                                                    "removed yet.",
+                                                true, true, false, false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun migrateChannelSources(
         sources: List<ChannelMigrationSource>,
         layout: StorageLayout,
@@ -3804,29 +4457,116 @@ class TelegramStorage(
     ) {
         val notes = mutableListOf<String>()
         var anyFailed = false
+        var cleanupDeleted = 0
+        var cleanupDeferred = 0
+        var floodStopped = false
         val copiedIdsByChat = loadCopiedMigrationIds()
         var sourceIndex = 0
 
+        fun finish() {
+            saveCopiedMigrationIds(copiedIdsByChat)
+            val status = when {
+                floodStopped -> floodCalmMessage(layout)
+                else -> {
+                    val parts = mutableListOf<String>()
+                    if (cleanupDeleted > 0) {
+                        parts.add(
+                            "Removed $cleanupDeleted empty duplicate " +
+                                "group(s)."
+                        )
+                    }
+                    if (cleanupDeferred > 0) {
+                        parts.add(
+                            "Duplicate cleanup continues automatically."
+                        )
+                    }
+                    parts.addAll(notes)
+                    SetupErrorText.short(
+                        "Migration: " + parts.joinToString(" ")
+                    )
+                }
+            }
+            callback(
+                MigrationOutcome(
+                    status = status,
+                    failed = anyFailed,
+                    deferredCleanup = cleanupDeferred > 0
+                )
+            )
+        }
+
         lateinit var nextSource: () -> Unit
         nextSource = {
-            if (sourceIndex >= sources.size) {
-                saveCopiedMigrationIds(copiedIdsByChat)
-                callback(
-                    MigrationOutcome(
-                        status = "Migration: " + notes.joinToString(" "),
-                        failed = anyFailed
-                    )
-                )
-            } else {
-                val source = sources[sourceIndex++]
-                migrateOneChannel(
-                    source, layout, sectorTopicIds, copiedIdsByChat, onStatus
-                ) { note, failed, stillPending ->
-                    notes.add(note)
-                    if (failed) anyFailed = true
-                    saveCopiedMigrationIds(copiedIdsByChat)
-                    onSourceDone(source, stillPending)
-                    nextSource()
+            when {
+                sourceIndex >= sources.size -> finish()
+                isFloodPaused() -> {
+                    // Stop on flood: remaining sources stay pending,
+                    // no further copy/delete mutation is attempted.
+                    floodStopped = true
+                    anyFailed = true
+                    while (sourceIndex < sources.size) {
+                        onSourceDone(sources[sourceIndex++], true)
+                    }
+                    finish()
+                }
+                else -> {
+                    val source = sources[sourceIndex++]
+                    val keeperChatId = if (source.category != null) {
+                        layout.roomChatIds[source.category] ?: 0L
+                    } else {
+                        layout.allBackupChatId
+                    }
+                    fun migrateNormally() {
+                        migrateOneChannel(
+                            source, layout, sectorTopicIds,
+                            copiedIdsByChat, onStatus
+                        ) { note, failed, stillPending ->
+                            if (note.isNotBlank()) notes.add(note)
+                            if (failed) anyFailed = true
+                            saveCopiedMigrationIds(copiedIdsByChat)
+                            onSourceDone(source, stillPending)
+                            nextSource()
+                        }
+                    }
+                    when {
+                        source.sourceKind == "duplicateGroup" &&
+                            cleanupDeleted >=
+                            DuplicateGroupCleanup.MAX_DELETES_PER_RUN -> {
+                            // Small batch per run, rate-limited: the
+                            // rest continue on the scheduled run.
+                            cleanupDeferred++
+                            onSourceDone(source, true)
+                            nextSource()
+                        }
+                        source.sourceKind == "duplicateGroup" ->
+                            tryCleanupEmptyDuplicate(
+                                source, keeperChatId
+                            ) { handled, note, failed, stillPending,
+                                deleted, stopAll ->
+                                when {
+                                    !handled -> migrateNormally()
+                                    else -> {
+                                        if (deleted) cleanupDeleted++
+                                        if (note.isNotBlank() && !stopAll) {
+                                            notes.add(note)
+                                        }
+                                        if (failed) anyFailed = true
+                                        if (stopAll) floodStopped = true
+                                        onSourceDone(source, stillPending)
+                                        if (deleted) {
+                                            mainHandler.postDelayed(
+                                                { nextSource() },
+                                                DuplicateGroupCleanup
+                                                    .DELETE_DELAY_MS
+                                            )
+                                        } else {
+                                            nextSource()
+                                        }
+                                    }
+                                }
+                            }
+                        else -> migrateNormally()
+                    }
                 }
             }
         }
@@ -4303,6 +5043,10 @@ class TelegramStorage(
         // other errors are shown as-is, never dressed up as the limit.
         fun tabFailure(action: String, error: String?): String {
             val raw = error ?: "unknown Telegram error"
+            if (TelegramFloodWait.isFlood(raw)) {
+                recordFloodWait(raw)
+                return floodCalmMessage(layout)
+            }
             val limitHit = raw.contains("CHAT_FOLDER_LIMIT", ignoreCase = true) ||
                 raw.contains("CHAT_FILTERS_TOO_MUCH", ignoreCase = true) ||
                 raw.contains("FILTERS_TOO_MUCH", ignoreCase = true) ||
@@ -4346,11 +5090,9 @@ class TelegramStorage(
                     folder != null && missing.isEmpty() &&
                         stalePresent.isEmpty() -> callback(
                         StorageResult.Failure(
-                            "The \"$CHAT_FOLDER_NAME\" tab was created with " +
-                                "${roomIds.size} of 6 groups. The remaining " +
-                                "group(s) are not set up yet; fix the group " +
-                                "error above, TeleCloud will retry automatically and the " +
-                                "tab will be updated to all 6 groups.",
+                            "TeleCloud tab: ${roomIds.size} of 6 groups. " +
+                                "It updates to 6 of 6 automatically once " +
+                                "the remaining group is ready.",
                             layout.copy(chatFolderId = folderId)
                         )
                     )
@@ -4532,6 +5274,16 @@ class TelegramStorage(
             return
         }
         val roomChatId = layout().roomChatIds[resolved] ?: 0L
+        if (isFloodPaused() && folderMapping(folderKey) == null) {
+            scheduleSetupRetry(
+                setupNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+            )
+            post(
+                callback,
+                StorageResult.Failure(floodCalmMessage(layout()))
+            )
+            return
+        }
         if (roomChatId == 0L) {
             // Self-heal: creating a folder topic first creates the groups.
             ensureStorage { ensured ->

@@ -1290,7 +1290,7 @@ failureMessage = SetupErrorText.short(result.message)
                                 "6 rooms are mapped, but setup still needs to verify " +
                                     "each one is a forum group, not a channel. Checking automatically."
                             readyGroups > 0 ->
-                                "$readyGroups of 6 rooms mapped. Setup is not finished yet."
+                                "$readyGroups of 6 groups ready. Setup continues automatically."
                             else ->
                                 "Setting up automatically: a separate Photos, Videos, " +
                                     "Audio, Documents, Others and All Backup group in your Telegram, " +
@@ -1357,25 +1357,31 @@ failureMessage = SetupErrorText.short(result.message)
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    layout.chatFolderWarning.isNotBlank() ->
-                        "TeleCloud tab: not created or not confirmed. " +
-                            layout.chatFolderWarning +
-                            " The groups still work and can be opened from your chat list."
-                    layout.hasChatFolderTab && layout.isSetUp ->
-                        "TeleCloud tab: created with all 6 groups inside it in Telegram."
-                    else ->
-                        "TeleCloud tab: not created yet. Setup creates it with " +
-                            "all 6 groups inside automatically."
-                },
-                color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
-            )
-            if (layout.migrationStatus.isNotBlank()) {
+            if (failureMessage.isBlank()) {
+                Text(
+                    SetupErrorText.short(
+                        when {
+                            layout.chatFolderWarning.isNotBlank() ->
+                                layout.chatFolderWarning
+                            layout.hasChatFolderTab && layout.isSetUp ->
+                                "TeleCloud tab: 6 of 6 groups inside it."
+                            else ->
+                                "TeleCloud tab: $readyGroups of 6 groups. " +
+                                    "It updates automatically."
+                        }
+                    ),
+                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp,
+                    maxLines = 2
+                )
+            }
+            if (failureMessage.isBlank() &&
+                layout.migrationStatus.isNotBlank()
+            ) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    layout.migrationStatus,
-                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
+                    SetupErrorText.short(layout.migrationStatus),
+                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp,
+                    maxLines = 2
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -1391,18 +1397,22 @@ failureMessage = SetupErrorText.short(result.message)
                 },
                 color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
             )
-            if (layout.logoStatus.isNotBlank()) {
+            if (failureMessage.isBlank() && layout.logoStatus.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    layout.logoStatus,
-                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
+                    SetupErrorText.short(layout.logoStatus),
+                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp,
+                    maxLines = 2
                 )
             }
-            if (layout.topicCleanupStatus.isNotBlank()) {
+            if (failureMessage.isBlank() &&
+                layout.topicCleanupStatus.isNotBlank()
+            ) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    layout.topicCleanupStatus,
-                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp
+                    SetupErrorText.short(layout.topicCleanupStatus),
+                    color = TcMutedNow, fontSize = 12.sp, lineHeight = 16.sp,
+                    maxLines = 2
                 )
             }
             if (running) {
@@ -1413,16 +1423,26 @@ failureMessage = SetupErrorText.short(result.message)
                     color = TcBlue, trackColor = TcSegmentTrackNow
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(progressMessage, color = TcMutedNow, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(SetupErrorText.short(progressMessage), color = TcMutedNow, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2)
             }
             if (resultMessage.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
-                Text(resultMessage, color = TcGreen, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(SetupErrorText.short(resultMessage), color = TcGreen, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2)
             }
             if (failureMessage.isNotBlank()) {
-                // One short calm message, never a repeated red wall.
+                // One short calm pill, never a repeated red wall.
                 Spacer(Modifier.height(12.dp))
-                Text(failureMessage, color = TcMutedNow, fontSize = 13.sp, lineHeight = 18.sp)
+                Box(
+                    Modifier.fillMaxWidth().clip(CircleShape)
+                        .background(TcSegmentTrackNow)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        SetupErrorText.short(failureMessage),
+                        color = TcMutedNow, fontSize = 13.sp,
+                        lineHeight = 18.sp, maxLines = 2
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
             Box(
