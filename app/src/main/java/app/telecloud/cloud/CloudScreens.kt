@@ -2193,6 +2193,7 @@ private fun CloudPhotoViewer(
             visible = true, title = file.name, link = shareLink,
             loading = shareLinkLoading, error = shareLinkError,
             note = "Telegram message link. Private folders open only for members; public chats open for anyone.",
+            sourceChatId = chatId, sourceMessageId = file.messageId,
             onDismiss = { shareLinkDialog = false }
         )
     }

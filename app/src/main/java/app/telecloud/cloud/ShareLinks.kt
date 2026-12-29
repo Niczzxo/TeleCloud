@@ -213,7 +213,8 @@ fun ShareLinkSheet(
     error: String?, note: String, expiryDays: Int? = null,
     onExpiryDays: ((Int) -> Unit)? = null, onCreate: (() -> Unit)? = null,
     onRevoke: (() -> Unit)? = null, onDismiss: () -> Unit,
-    album: List<StoredShareLink> = emptyList()
+    album: List<StoredShareLink> = emptyList(),
+    sourceChatId: Long = 0L, sourceMessageId: Long = 0L
 ) {
     var albumIndex by remember(album) { mutableIntStateOf(0) }
     val albumItem = album.getOrNull(albumIndex)
@@ -338,6 +339,59 @@ fun ShareLinkSheet(
         if (error != null) {
             Spacer(Modifier.height(TcSpacing.sm))
             Text(error, color = Color(0xFFB3261E), fontSize = 13.sp)
+        }
+
+        if (sourceChatId != 0L && sourceMessageId != 0L) {
+            var botUsername by remember { mutableStateOf(BotDownloadLinks.savedUsername(context)) }
+            var botLink by remember { mutableStateOf<String?>(null) }
+            var botBusy by remember { mutableStateOf(false) }
+            var botError by remember { mutableStateOf<String?>(null) }
+            Spacer(Modifier.height(TcSpacing.md))
+            Text("Bot download link", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TcInkNow)
+            Text("Anyone with this link downloads from your own bot. " +
+                "Create the bot with @BotFather and run server/telecloud_bot.py; " +
+                "the token never enters this app.",
+                color = TcMutedNow, fontSize = 12.5.sp)
+            Spacer(Modifier.height(TcSpacing.sm))
+            OutlinedTextField(botUsername, { botUsername = it },
+                label = { Text("Your bot username") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(TcSpacing.sm))
+            TcBlackPill(if (botBusy) "Creating bot link…" else "Create bot download link", {
+                botBusy = true; botError = null
+                BotDownloadLinks.createBotLink(context, botUsername, sourceChatId, sourceMessageId) { link, err ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        botBusy = false; botLink = link; botError = err
+                        if (link != null) ShareLinkStore.add(context, StoredShareLink(
+                            effectiveTitle, link, sourceChatId, "Bot download", 0,
+                            System.currentTimeMillis()))
+                    }
+                }
+            }, Modifier.fillMaxWidth(), loading = botBusy)
+            if (botError != null) {
+                Spacer(Modifier.height(TcSpacing.sm))
+                Text(botError!!, color = Color(0xFFB3261E), fontSize = 13.sp)
+            }
+            if (botLink != null) {
+                Spacer(Modifier.height(TcSpacing.sm))
+                Text(botLink!!, fontSize = 13.sp, color = TcBlue, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(TcSkeletonNow).padding(TcSpacing.md))
+                Spacer(Modifier.height(TcSpacing.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TcBlackPill("Copy bot link", {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("TeleCloud bot link", botLink))
+                        TcToaster.show("Bot link copied")
+                    }, Modifier.weight(1f))
+                    TcActionPill("Share", {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, botLink)
+                        }, "Share bot link"))
+                    }, Modifier.weight(1f), badgeIcon = Icons.Default.Share)
+                }
+            }
         }
         Spacer(Modifier.height(TcSpacing.sm))
         Text(note, color = TcMutedNow, fontSize = 12.5.sp)

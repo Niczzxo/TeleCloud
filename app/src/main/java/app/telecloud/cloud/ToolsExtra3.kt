@@ -464,34 +464,7 @@ fun SharedCommentSheet(visible: Boolean, onDismiss: () -> Unit) {
 
 @Composable
 fun AutoSubtitleSheet(visible: Boolean, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var text by remember { mutableStateOf("") }
-    var status by remember {
-        mutableStateOf("On-device speech-to-text for files needs a model; honest partial: create timed .srt from text.")
-    }
-    TcBottomSheet(visible = visible, onDismiss = onDismiss) {
-        Extra3Title("Video auto subtitle", status)
-        OutlinedTextField(text, { text = it },
-            label = { Text("Subtitle lines, one per line") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
-        Spacer(Modifier.height(TcSpacing.md))
-        TcBlackPill("Create .srt subtitle", {
-            val lines = text.lines().filter { it.isNotBlank() }
-            val srt = lines.mapIndexed { i, line ->
-                val start = i * 3; val end = start + 3
-                fun stamp(sec: Int) = String.format(Locale.US,
-                    "%02d:%02d:%02d,000", sec / 3600, (sec % 3600) / 60, sec % 60)
-                "${i + 1}\n${stamp(start)} --> ${stamp(end)}\n$line\n"
-            }.joinToString("\n")
-            val file = File(dlDir3(), "subtitle-" + System.currentTimeMillis() + ".srt")
-            file.writeText(srt)
-            status = "Subtitle saved: Download/TeleCloud/${file.name}. Player loads .srt beside video."
-            TcToaster.show(status)
-        }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(TcSpacing.sm))
-        Text(status, color = TcMutedNow, fontSize = 13.sp)
-        Spacer(Modifier.height(TcSpacing.sm))
-    }
+    AutoSubtitleSheetV2(visible, onDismiss)
 }
 
 @Composable
