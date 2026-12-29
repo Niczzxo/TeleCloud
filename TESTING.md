@@ -89,3 +89,20 @@ QR scanner: top Scan option in Link + QR sheet, Camera2 + ZXing decode, graceful
 - Tools composes only the selected extra sheet; hidden TcBottomSheet composes nothing (49 sheets previously composed at once, OOM/crash risk on Mi 11 Lite).
 - AutoSync scheduling guarded so it cannot crash startup.
 - Not device-verified until owner confirms on Mi 11 Lite.
+
+## v0.5.6 What's new hub
+- Tools > What's new is a hub like the UI file: dark hero, feature/group/
+  library/micro-motion stats, five group cards (Smart & albums, Organise,
+  Share & transfer, Media tools, Backup & safety); tapping a card expands
+  its working tools in place, sheets close back onto the hub.
+- Previous 10+10 are all reachable from the hub, including duplicates,
+  large files, recycle bin (trash restore) and the new home-screen widget
+  shortcut (AppWidgetProvider, pin request where supported).
+- 20 more on-device ideas in Tools > More ideas: backup schedule planner,
+  mobile data cap, storage forecast, upload estimator, cache cleaner,
+  battery advisor, network checker, storage info, size converter, password
+  generator, text hash, quick note, expense quick add, backup/restore
+  checklists, link checker, colour palette, date planner, clipboard clear,
+  haptic test. No new library, no API.
+- Not device-verified until owner confirms on Mi 11 Lite.
+- Archive tools: file save copy, ZIP/RAR/7z/TAR extract, compress, password ZIP, split into parts and merge parts in name order (Tools > File save · Split · Merge, Organise hub).

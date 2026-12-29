@@ -949,6 +949,7 @@ fun ToolsScreen(
         ToolRow("Phone restore", "Restore TeleCloud on new phone", Icons.Default.Restore, "Phone restore"),
         ToolRow("Family album", "Shared family album", Icons.Default.FamilyRestroom, "Family album"),
         ToolRow("QR print card", "Printable QR card PDF", Icons.Default.Print, "QR print card"),
+        ToolRow("QR share", "WiFi/contact QR, share card, read from gallery", Icons.Default.QrCode2, "QR share"),
         ToolRow("Weekly report", "Weekly backup report", Icons.Default.Assessment, "Weekly report"),
         ToolRow("NID / passport", "Identity documents folder", Icons.Default.Badge, "NID / passport"),
         ToolRow("Receipt expense", "Receipts and expense total", Icons.Default.Receipt, "Receipt expense"),
@@ -966,8 +967,53 @@ fun ToolsScreen(
         ToolRow("Dark schedule", "Dark mode at night auto", Icons.Default.DarkMode, "Dark schedule"),
         ToolRow("Fingerprint app lock", "Fingerprint unlock", Icons.Default.Fingerprint, "Fingerprint app lock"),
         ToolRow("High speed", "Performance measure", Icons.Default.Speed, "High speed"),
-        ToolRow("Apps", "Installed apps, info and APK sharing", Icons.Default.PhoneAndroid, "Apps")
+        ToolRow("Apps", "Installed apps, info and APK sharing", Icons.Default.PhoneAndroid, "Apps"),
+        ToolRow("Widget shortcut", "TeleCloud on your home screen", Icons.Default.Widgets, "Widget shortcut"),
+        ToolRow("More ideas", "20 small on-device tools", Icons.Default.Lightbulb, "More ideas"),
+        ToolRow("File save · Split · Merge", "Save copy, split big files, merge parts", Icons.Default.CallSplit, "File save · Split · Merge"),
+        ToolRow("Future lab", "25 futuristic ideas, honest status", Icons.Default.RocketLaunch, "Future lab")
     )
+
+    // What's new hub: the extra feature sheets grouped like the UI
+    // file hub, reusing the same fileRows entries so titles, icons
+    // and actions never drift from the Files list. Every action here
+    // is an extraActions sheet opened through openTool.
+    val whatsNewGroups: List<Pair<String, List<ToolRow>>> = listOf(
+        "Smart & albums" to listOf(
+            "AI image search", "Auto album", "Location album",
+            "Memories", "Screenshots", "Family album"
+        ),
+        "Organise" to listOf(
+            "Offline folder", "Space cleaner", "Offline saved",
+            "Image text search", "Document search", "Document scanner",
+            "One-tap organise", "Batch rename", "Tags + favourites",
+            "Transfer queue", "Storage chart", "Archive old files",
+            "NID / passport", "Receipt expense", "Folder size + recent",
+            "File history", "Duplicates", "Large files", "Recycle bin",
+            "Downloads", "Hidden files", "Compress", "Extract", "Apps",
+            "File save · Split · Merge"
+        ),
+        "Share & transfer" to listOf(
+            "QR share", "WiFi transfer", "Password ZIP",
+            "QR print card", "Image to PDF", "Video to audio"
+        ),
+        "Media tools" to listOf(
+            "Preview formats", "Photo edit", "Video trim",
+            "Audio playlist", "PDF bookmark", "Auto subtitle",
+            "Background change", "Smaller video copy", "Resume position"
+        ),
+        "Backup & safety" to listOf(
+            "Backup health", "Smart backup", "Version history",
+            "Note + reminder", "Folder comments", "Phone migration",
+            "Phone restore", "Weekly report", "Backup guard",
+            "Fingerprint lock", "Dark schedule", "Fingerprint app lock",
+            "High speed", "Widget shortcut", "More ideas", "Future lab"
+        )
+    ).map { (label, actions) ->
+        label to actions.mapNotNull { action ->
+            (fileRows + cleanUpRows).firstOrNull { it.action == action }
+        }
+    }
 
     fun openTool(action: String) {
         status = null
@@ -991,12 +1037,16 @@ fun ToolsScreen(
             "Backup health", "Preview formats", "PDF bookmark", "Photo edit",
             "Video trim", "Audio playlist", "Folder size + recent", "File history",
             "Dark schedule", "Fingerprint app lock", "High speed",
-            "Image to PDF", "Video to audio", "Password ZIP")
+            "Image to PDF", "Video to audio", "Password ZIP", "QR share",
+            "Widget shortcut", "More ideas",
+            "File save · Split · Merge", "Future lab")
         if (action in extraActions) extraSheet = action
         page = when (action) {
             "Compress", "Extract" -> null
             "Downloads" -> null
-            in extraActions -> null
+            // A sheet opened from What's new closes back onto the
+            // hub, not the Tools list, so browsing can continue.
+            in extraActions -> if (page == "What's new") page else null
             else -> action
         }
         when (action) {
@@ -1054,6 +1104,11 @@ fun ToolsScreen(
         page = null
         status = null
     }
+    // Registered after the page handler so Back closes an open extra
+    // sheet first (e.g. back onto What's new), one level at a time.
+    BackHandler(enabled = extraSheet != null) {
+        extraSheet = null
+    }
 
     AnimatedContent(
         targetState = page,
@@ -1088,6 +1143,17 @@ fun ToolsScreen(
             ) {
                 HandHeading("Tools", Modifier.padding(top = 20.dp), size = 27)
                 Text("Free up space and manage your files", color = TcMutedNow, fontSize = 14.5.sp)
+                Spacer(Modifier.height(18.dp))
+                ToolCard(
+                    listOf(
+                        ToolRow(
+                            "What's new",
+                            "${whatsNewGroups.sumOf { it.second.size }} new tools, grouped by job",
+                            Icons.Default.AutoAwesome, "What's new"
+                        )
+                    ),
+                    ::openTool
+                )
                 Spacer(Modifier.height(18.dp))
                 // Dark storage analyzer card
                 var analyzerEntered by remember { mutableStateOf(!animationsEnabled) }
@@ -1284,6 +1350,8 @@ fun ToolsScreen(
                             "Hidden files" -> if (busy) "Scanning…"
                                 else "${entries.size} items · ${tcFormatSize(entries.sumOf { it.size })}"
                             "Apps" -> appsCount?.let { "$it installed apps" } ?: "Loading…"
+                            "What's new" ->
+                                "${whatsNewGroups.sumOf { it.second.size }} new tools, grouped by job"
                             else -> null
                         }
                         if (subtitle != null) {
@@ -1452,6 +1520,105 @@ fun ToolsScreen(
                         confirmBeforeDeleting = confirmBeforeDeleting
                     ) { trashRefresh++ }
                     "Apps" -> InstalledAppsPage { appsCount = it }
+                    "What's new" -> Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    ) {
+                        // UI file hub: dark hero, stats, group cards.
+                        // Outer column pads 184dp at the bottom,
+                        // clear of nav + miniplayer.
+                        var expandedGroup by remember { mutableStateOf<String?>(null) }
+                        val totalTools = whatsNewGroups.sumOf { it.second.size }
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(27.dp))
+                                .background(Brush.linearGradient(
+                                    listOf(Color(0xFF0B1220), Color(0xFF16233C))))
+                                .padding(18.dp)
+                        ) {
+                            Box(Modifier.clip(CircleShape)
+                                .background(TcBlue.copy(alpha = 0.28f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text("v0.5.6 · High speed, low size",
+                                    color = Color.White, fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text("Faster everywhere.\nNothing heavy added.",
+                                color = Color.White, fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold, lineHeight = 31.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text("AI search on-device, smart albums, QR sharing, " +
+                                "Wi-Fi transfer, backup health and 20 more small " +
+                                "tools. Every card opens a working tool.",
+                                color = Color(0xFFB9C4D0), fontSize = 13.5.sp)
+                            Spacer(Modifier.height(14.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("$totalTools" to "features",
+                                    "${whatsNewGroups.size}" to "groups",
+                                    "0" to "new libraries",
+                                    "10" to "micro-motions").forEach { (value, label) ->
+                                    Column(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(value, color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                        Text(label, color = Color(0xFFB9C4D0), fontSize = 10.5.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        val groupMeta = mapOf(
+                            "Smart & albums" to (Icons.Default.AutoAwesome to "AI search, places, memories"),
+                            "Organise" to (Icons.Default.GridView to "Clean, OCR, tags, queue"),
+                            "Share & transfer" to (Icons.Default.QrCode2 to "QR, Wi-Fi, contacts"),
+                            "Media tools" to (Icons.Default.PlayCircle to "Edit, trim, subtitles"),
+                            "Backup & safety" to (Icons.Default.Shield to "Health, versions, widget")
+                        )
+                        whatsNewGroups.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                pair.forEach { (label, rows) ->
+                                    val meta = groupMeta[label]
+                                    WhiteCard(
+                                        Modifier.weight(1f).pressScaleClick(pressedScale = 0.982f) {
+                                            expandedGroup = if (expandedGroup == label) null else label
+                                        },
+                                        radius = 27.dp
+                                    ) {
+                                        Column(Modifier.padding(16.dp)) {
+                                            Box(Modifier.size(46.dp).clip(CircleShape)
+                                                .background(TcBlue.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center) {
+                                                Icon(meta?.first ?: Icons.Default.AutoAwesome,
+                                                    null, tint = tcCurrentPalette().ink,
+                                                    modifier = Modifier.size(24.dp))
+                                            }
+                                            Spacer(Modifier.height(12.dp))
+                                            Text(label, fontSize = 16.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = tcCurrentPalette().ink)
+                                            Text(meta?.second ?: "", fontSize = 12.5.sp,
+                                                color = TcMutedNow)
+                                            Spacer(Modifier.height(10.dp))
+                                            Text("${rows.size} features →",
+                                                color = TcSky, fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            pair.firstOrNull { it.first == expandedGroup }?.let { (label, rows) ->
+                                ToolsSectionLabel(label)
+                                ToolCard(rows, ::openTool)
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
                 if (status != null && !busy) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
@@ -1513,6 +1680,11 @@ fun ToolsScreen(
         "Dark schedule" -> DarkScheduleSheet(true) { extraSheet = null }
         "Fingerprint app lock" -> FingerprintAppLockSheet(true) { extraSheet = null }
         "High speed" -> PerformanceSheet(true) { extraSheet = null }
+        "QR share" -> QrToolsSheet(true) { extraSheet = null }
+        "Widget shortcut" -> WidgetShortcutSheet(true) { extraSheet = null }
+        "More ideas" -> MoreIdeasSheet(true) { extraSheet = null }
+        "File save · Split · Merge" -> ArchiveSplitMergeSheet(true) { extraSheet = null }
+        "Future lab" -> FutureLabSheet(true) { extraSheet = null }
     }
     if (compressSheetOpen) {
         TcBottomSheetDialog(onDismiss = { compressSheetOpen = false }) {
