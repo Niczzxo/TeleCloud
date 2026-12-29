@@ -240,9 +240,7 @@ val TcSpringEasing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)
  *  chip colour changes honour the Tools/Settings toggle everywhere. */
 val LocalTcAnimationsEnabled = compositionLocalOf { true }
 
-/** Safe-startup glass switch: false in safe mode removes every backdrop/
- *  window/frosted blur (and the full-screen backdrop recording) so the
- *  first screens cannot die in RenderEffect work on low-end phones. */
+/** Glass blur switch (kept on; safe startup gate removed v0.6.7). */
 object TcGlassBlur { var enabled by mutableStateOf(true) }
 /** Motion tokens: smooth HTML timings, never fast/snappy. */
 object TcMotion {

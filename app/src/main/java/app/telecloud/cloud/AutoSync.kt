@@ -149,10 +149,8 @@ class AutoSyncStore(context: Context) {
     var backupMusic: Boolean
         get() = prefs.getBoolean("backup_music", true)
         set(value) { prefs.edit().putBoolean("backup_music", value).commit() }
-    /** Empty = all device folders; non-empty = only these buckets. */
-    var selectedFolders: Set<String>
-        get() = prefs.getStringSet("backup_folders", emptySet()).orEmpty()
-        set(value) { prefs.edit().putStringSet("backup_folders", value).commit() }
+    // No folder selection (owner removed folder toggles v0.6.7):
+    // backup covers all device folders for the enabled categories.
     fun categoryEnabled(kind: MediaKind): Boolean = when (kind) {
         MediaKind.PHOTO -> backupPhotos
         MediaKind.VIDEO -> backupVideos
@@ -324,30 +322,6 @@ class AutoSyncBootReceiver : BroadcastReceiver() {
             intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) ensureAutoSyncRunning(context)
     }
-}
-
-/** Device media folders (buckets) available for backup selection. */
-fun autoSyncDeviceFolders(context: Context): List<String> {
-    val names = sortedSetOf<String>()
-    listOf(
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    ).forEach { collection ->
-        try {
-            context.contentResolver.query(
-                collection,
-                arrayOf(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME),
-                null, null, null
-            )?.use { cursor ->
-                val idx = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
-                while (cursor.moveToNext()) {
-                    cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { names.add(it) }
-                }
-            }
-        } catch (_: Exception) { }
-    }
-    return names.toList()
 }
 
 object AutoSyncScheduler {
@@ -787,14 +761,9 @@ private fun queryPending(
             val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
             val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-            val bucketIdx = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             while (cursor.moveToNext() && result.size < limit) {
                 val id = cursor.getLong(idIdx)
                 if ("${kind.keyPrefix}:$id" in done) continue
-                val bucket = if (bucketIdx >= 0) cursor.getString(bucketIdx) ?: "" else ""
-                if (store.selectedFolders.isNotEmpty() &&
-                    bucket !in store.selectedFolders
-                ) continue
                 val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
                     ?.takeIf { it.isNotBlank() }
                     ?: if (kind == MediaKind.PHOTO) "photo_$id.jpg" else "video_$id.mp4"
@@ -1526,8 +1495,6 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
     var backupPhotos by remember { mutableStateOf(store.backupPhotos) }
     var backupVideos by remember { mutableStateOf(store.backupVideos) }
     var backupMusic by remember { mutableStateOf(store.backupMusic) }
-    var selectedFolders by remember { mutableStateOf(store.selectedFolders) }
-    var deviceFolders by remember { mutableStateOf<List<String>>(emptyList()) }
     var lastSyncMs by remember { mutableLongStateOf(store.lastSyncMs) }
     var failedCount by remember { mutableIntStateOf(store.failedCount) }
     var lastStatus by remember { mutableStateOf(store.lastStatus) }
@@ -1590,7 +1557,6 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
         // kept backlog is never hidden.
         scope.launch {
             counts = withContext(Dispatchers.IO) { autoSyncCounts(context) }
-            deviceFolders = withContext(Dispatchers.IO) { autoSyncDeviceFolders(context) }
         }
         // Self-heal while the card is open: on, able to run, files
         // pending and nothing uploading means a run should be queued.
@@ -1950,32 +1916,6 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     })
                 }
             }
-            if (deviceFolders.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Folders" + if (selectedFolders.isEmpty()) " (all)" else " (${selectedFolders.size} selected)",
-                    fontWeight = FontWeight.Medium, fontSize = 14.sp
-                )
-                var foldersOpen by remember { mutableStateOf(false) }
-                TextButton(onClick = { foldersOpen = !foldersOpen }) {
-                    Text(if (foldersOpen) "Hide folders" else "Choose folders", fontSize = 13.sp)
-                }
-                if (foldersOpen) deviceFolders.take(12).forEach { folder ->
-                    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(folder, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1)
-                        TcSwitch(width = 54.dp, height = 32.dp, knobSize = 26.dp,
-                            checked = folder in selectedFolders,
-                            onCheckedChange = { on ->
-                                selectedFolders = if (on) selectedFolders + folder else selectedFolders - folder
-                                store.selectedFolders = selectedFolders
-                                if (store.enabled) AutoSyncScheduler.syncNow(context, force = false)
-                                refreshStatus()
-                            }
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(14.dp))
             Text("Backup using", fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
