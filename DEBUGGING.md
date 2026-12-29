@@ -142,3 +142,10 @@ Startup shows SafeStartupGate before composing the full app. If last_crash.txt e
 - Cause: AutoSyncWorker.getForegroundInfo() passes FOREGROUND_SERVICE_TYPE_DATA_SYNC, but the library service element declared no foregroundServiceType.
 - Fix: app AndroidManifest merges androidx.work.impl.foreground.SystemForegroundService with android:foregroundServiceType="dataSync" (FOREGROUND_SERVICE_DATA_SYNC permission already declared). ForegroundServiceManifestTest guards regression.
 - Safe gate now only shows after a recorded crash; normal launch opens directly.
+
+## v0.6.4 nav padding, thumbnails, Tools collapse
+- Bottom-nav overlap: Files/Search/Saved/Cloud screens used fixed 112dp bottom padding; now tcScreenBottomPadding() (116, or 184 while mini player shows) so last rows clear the floating nav. Tools screens use the same instead of fixed 184.
+- Image/video thumbnails: Files list+grid showed icons only. loadThumbnailBitmap now falls back from MediaStore loadThumbnail (content URIs only) to sampled decode and MediaMetadataRetriever first frame for file:// Internal Storage URIs; Files rows/tiles render the real thumbnail with a play badge on videos, icon only while loading/undecodable.
+- Tools too long: Clean up / Files / More tools / Smart tools groups start collapsed with count + chevron headers, one group open at a time, smooth expand/collapse; order, counts and actions unchanged.
+- Not device-verified until owner confirms on Mi 11 Lite.
+- Sector audit fixes: splash touch block, nav ring removed + press .97, primer notification permission removed + media-only success, OTP no auto-submit, Tools analyzer double spacer, Gallery source chips auto-width + delete toast copy, Music/People search clears on close, EmptyState HTML size, Files search trim. Owner-directed extras kept (Home reference card, expanded auto-backup controls, full country list, create group/channel, People Uncertain, Tools collapse). Remaining audit items are larger sector rebuilds (doc viewer, starred files, recovery key, gallery viewer scope, cloud duplicate implementation) not in this release.

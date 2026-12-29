@@ -189,7 +189,7 @@ fun SettingsScreen(
     // to clear it. 184 leaves ~35 clear above the miniplayer.
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(bottom = 184.dp)
+            .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
         // Back alone on its row, title 42 below it (UI file settings).
         Box(Modifier.padding(top = 18.dp)) {
@@ -921,7 +921,7 @@ private fun SettingsInfoPage(
     // to clear it. 184 leaves ~35 clear above the miniplayer.
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(bottom = 184.dp)
+            .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),

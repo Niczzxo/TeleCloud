@@ -1361,7 +1361,12 @@ fun TcSplashScreen(
     Box(
         modifier.fillMaxSize()
             .graphicsLayer { alpha = screenAlpha }
-            .background(TcSplashBlack),
+            .background(TcSplashBlack)
+            // Splash is the top layer: block touches to screens below.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {},
         contentAlignment = Alignment.Center
     ) {
         TeleCloudLogo(
@@ -1578,21 +1583,21 @@ fun LoadingState(label: String) {
 fun EmptyState(icon: ImageVector, title: String, subtitle: String) {
     val palette = tcCurrentPalette()
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 42.dp, horizontal = 24.dp),
+        Modifier.fillMaxWidth().padding(vertical = 52.dp, horizontal = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            Modifier.size(80.dp).tcGlassSurface(
+            Modifier.size(96.dp).tcGlassSurface(
                 CircleShape,
                 borderColor = if (palette.dark) null
                 else Color(0xFF12171B).copy(alpha = 0.13f)
             ),
             contentAlignment = Alignment.Center
-        ) { Icon(icon, null, tint = palette.ink, modifier = Modifier.size(30.dp)) }
+        ) { Icon(icon, null, tint = palette.ink, modifier = Modifier.size(36.dp)) }
         Spacer(Modifier.height(16.dp))
-        HandHeading(title, size = 20)
+        HandHeading(title, size = 23)
         Spacer(Modifier.height(4.dp))
-        Text(subtitle, color = palette.muted, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+        Text(subtitle, color = palette.muted, fontSize = 16.5.sp, lineHeight = 23.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -2309,37 +2314,6 @@ fun TcFloatingBottomNav(
                         gradientAngleDeg = 165f
                     )
             )
-            // TeleCloud signature microinteraction: on every tab
-            // change a logo-blue ring (TcSky -> TcBlue) flashes around
-            // the sliding pill and fades out. No layout change, no
-            // extra element in flow; animations off = no ring.
-            val ringAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
-            LaunchedEffect(selectedIndex, animationsEnabled) {
-                if (animationsEnabled) {
-                    ringAlpha.snapTo(0.65f)
-                    ringAlpha.animateTo(
-                        0f, tween(620, easing = TcEase)
-                    )
-                } else {
-                    ringAlpha.snapTo(0f)
-                }
-            }
-            if (ringAlpha.value > 0.01f) {
-                Box(
-                    Modifier.offset(x = pillX).width(pillWidth)
-                        .height(TcBottomNavGeometry.pillHeight)
-                        .border(
-                            1.5.dp,
-                            Brush.horizontalGradient(
-                                listOf(
-                                    TcSky.copy(alpha = ringAlpha.value),
-                                    TcBlue.copy(alpha = ringAlpha.value * 0.25f)
-                                )
-                            ),
-                            CircleShape
-                        )
-                )
-            }
             Row(
                 Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(gap),
@@ -2349,7 +2323,7 @@ fun TcFloatingBottomNav(
                     val selected = index == selectedIndex
                     Box(
                         Modifier.weight(weights[index]).fillMaxHeight()
-                            .pressScaleClick(pressedScale = 0.93f) { onSelect(index) }
+                            .pressScaleClick(pressedScale = 0.97f) { onSelect(index) }
                             .semantics {
                                 contentDescription = item.label; role = Role.Tab
                             },

@@ -608,7 +608,7 @@ fun MusicScreen(controller: MusicController, onBack: () -> Unit, onOpenNowPlayin
                 HandHeading("Music", size = 27)
                 Text("${all.size} songs", color = TcMutedNow, fontSize = 13.5.sp)
             }
-            BlackCircleButton(Icons.Default.Search, "Search songs", { searching = !searching })
+            BlackCircleButton(Icons.Default.Search, "Search songs", { searching = !searching; if (!searching) query = "" })
             Spacer(Modifier.width(10.dp))
             var sortMenu by remember { mutableStateOf(false) }
             Box {

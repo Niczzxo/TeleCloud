@@ -142,3 +142,10 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 - Exact device crash log: WorkManager SystemForegroundService foregroundServiceType 0x1 (dataSync, requested by AutoSyncWorker) was not a subset of manifest 0x0. App manifest now merges SystemForegroundService with foregroundServiceType=dataSync; regression test ForegroundServiceManifestTest pins it.
 - Safe startup gate no longer blocks normal opens: it only appears when a previous crash log exists; otherwise the app opens directly. Safe mode remains available from the crash screen.
 - Not device-verified until owner confirms on Mi 11 Lite.
+
+## v0.6.4 nav padding, thumbnails, Tools collapse
+- Bottom-nav overlap: Files/Search/Saved/Cloud screens used fixed 112dp bottom padding; now tcScreenBottomPadding() (116, or 184 while mini player shows) so last rows clear the floating nav. Tools screens use the same instead of fixed 184.
+- Image/video thumbnails: Files list+grid showed icons only. loadThumbnailBitmap now falls back from MediaStore loadThumbnail (content URIs only) to sampled decode and MediaMetadataRetriever first frame for file:// Internal Storage URIs; Files rows/tiles render the real thumbnail with a play badge on videos, icon only while loading/undecodable.
+- Tools too long: Clean up / Files / More tools / Smart tools groups start collapsed with count + chevron headers, one group open at a time, smooth expand/collapse; order, counts and actions unchanged.
+- Not device-verified until owner confirms on Mi 11 Lite.
+- Sector audit fixes: splash touch block, nav ring removed + press .97, primer notification permission removed + media-only success, OTP no auto-submit, Tools analyzer double spacer, Gallery source chips auto-width + delete toast copy, Music/People search clears on close, EmptyState HTML size, Files search trim. Owner-directed extras kept (Home reference card, expanded auto-backup controls, full country list, create group/channel, People Uncertain, Tools collapse). Remaining audit items are larger sector rebuilds (doc viewer, starred files, recovery key, gallery viewer scope, cloud duplicate implementation) not in this release.

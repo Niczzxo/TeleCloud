@@ -42,6 +42,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,6 +79,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -2734,7 +2736,7 @@ private fun LocalFilesScreen(
 
     val visible = documents.orEmpty()
         .filter { showHidden || !(it.name?.startsWith(".") ?: false) }
-        .filter { query.isBlank() || (it.name?.contains(query, true) ?: false) }
+        .filter { query.isBlank() || (it.name?.contains(query.trim(), true) ?: false) }
         .let { list ->
             val comparator = when (sortMode) {
                 SortMode.Name -> compareBy<DocumentFile> { it.name?.lowercase().orEmpty() }
@@ -2762,7 +2764,7 @@ private fun LocalFilesScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 112.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         Row(
             Modifier.fillMaxWidth().padding(
                 top = 18.dp,
@@ -2984,13 +2986,19 @@ private fun LocalFilesScreen(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                if (doc.isDirectory) Icons.Default.Folder
-                                else fileKindIcon(fileKindOf(doc.name, false), doc.name),
-                                null,
-                                tint = if (doc.isDirectory) TcInkNow else fileKindColor(fileKindOf(doc.name, false)),
-                                modifier = Modifier.size(32.dp)
-                            )
+                            val gridKind = fileKindOf(doc.name, doc.isDirectory)
+                            if (!doc.isDirectory &&
+                                (gridKind == FileKind.Images || gridKind == FileKind.Videos)) {
+                                DocumentThumb(doc, gridKind, Modifier.fillMaxSize())
+                            } else {
+                                Icon(
+                                    if (doc.isDirectory) Icons.Default.Folder
+                                    else fileKindIcon(gridKind, doc.name),
+                                    null,
+                                    tint = if (doc.isDirectory) TcInkNow else fileKindColor(gridKind),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(7.dp))
                         Text(
@@ -3039,7 +3047,18 @@ private fun LocalFilesScreen(
                                     Icon(Icons.Default.Folder, null, tint = TcInkNow, modifier = Modifier.size(21.dp))
                                 }
                             } else {
-                                FileTypeBadge(doc.name, false)
+                                val listKind = fileKindOf(doc.name, false)
+                                if (listKind == FileKind.Images || listKind == FileKind.Videos) {
+                                    Box(
+                                        Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
+                                            .background(TcSegmentTrackNow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        DocumentThumb(doc, listKind, Modifier.fillMaxSize())
+                                    }
+                                } else {
+                                    FileTypeBadge(doc.name, false)
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -3169,6 +3188,40 @@ private fun LocalFilesScreen(
             onConnectTelegram = onConnectTelegram,
             onChanged = { refreshKey++ }
         )
+    }
+}
+
+/** Real image/video thumbnail for Files list+grid; icon only while
+ *  loading or when the file truly cannot be decoded. */
+@Composable
+private fun DocumentThumb(doc: DocumentFile, kind: FileKind, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<android.graphics.Bitmap?>(null, doc.uri) {
+        value = withContext(Dispatchers.IO) { loadThumbnailBitmap(context, doc.uri, 320) }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bmp.asImageBitmap(), null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                fileKindIcon(kind, doc.name), null,
+                tint = fileKindColor(kind), modifier = Modifier.size(28.dp)
+            )
+        }
+        if (kind == FileKind.Videos) {
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(6.dp)
+                    .size(22.dp).clip(CircleShape)
+                    .background(Color(0xFF0A0E14).copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
     }
 }
 
@@ -3322,7 +3375,7 @@ private fun SearchFilesScreen(
         tween(240, easing = TcEase), label = "searchRing"
     )
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 112.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         Row(
             Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -3889,15 +3942,7 @@ private fun ConnectTelegramScreen(
             resendLeft -= 1
         }
     }
-    // Sixth digit joins the halves and submits, as in the UI file.
-    LaunchedEffect(loginCode, stage) {
-        if (loginCode.length == 6 && stage == TelegramAuthUiState.Stage.WAITING_FOR_CODE) {
-            delay(800)
-            submittedCode = loginCode
-            failedCode = null
-            onSubmitCode()
-        }
-    }
+    // UI file: submit only on Verify / IME Done, never auto-submit.
     BackHandler(enabled = showPhoneEntry && !inLoginFlow && !showOtp && !showTwoFa) {
         showPhoneEntry = false
     }
@@ -5506,7 +5551,7 @@ private fun SavedMessagesScreen(
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp).padding(bottom = 112.dp)
+                .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
@@ -5796,7 +5841,7 @@ private fun SavedMessagesScreen(
 
     Column(
         Modifier.fillMaxSize().verticalScroll(scrollState)
-            .padding(horizontal = 16.dp).padding(bottom = 112.dp)
+            .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),

@@ -122,7 +122,10 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        if (results.values.any { it }) {
+        val mediaGranted = results.entries.any { (permission, granted) ->
+            granted && permission != Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (mediaGranted) {
             TcToaster.success("Storage access allowed")
         } else {
             TcToaster.error("Access denied, you can allow it later in Settings")
@@ -287,7 +290,6 @@ fun OnboardingScreen(animationsEnabled: Boolean, onFinished: () -> Unit) {
                             permissions += Manifest.permission.READ_MEDIA_IMAGES
                             permissions += Manifest.permission.READ_MEDIA_VIDEO
                             permissions += Manifest.permission.READ_MEDIA_AUDIO
-                            permissions += Manifest.permission.POST_NOTIFICATIONS
                         } else {
                             permissions += Manifest.permission.READ_EXTERNAL_STORAGE
                         }

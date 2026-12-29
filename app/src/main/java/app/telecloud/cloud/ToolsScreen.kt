@@ -14,6 +14,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -760,6 +765,8 @@ fun ToolsScreen(
     var page by remember { mutableStateOf<String?>(null) }
     var extraSheet by remember { mutableStateOf<String?>(null) }
     var expandedSmartGroup by remember { mutableStateOf<String?>(null) }
+    // Tools was too long: every group starts collapsed, one open at a time.
+    var expandedToolsSection by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<ToolEntry>>(emptyList()) }
     var duplicateGroups by remember { mutableStateOf<List<List<ToolEntry>>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -1134,11 +1141,10 @@ fun ToolsScreen(
             // clear above it.
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp).padding(bottom = 184.dp)
+                    .padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())
             ) {
                 HandHeading("Tools", Modifier.padding(top = 20.dp), size = 27)
                 Text("Free up space and manage your files", color = TcMutedNow, fontSize = 14.5.sp)
-                Spacer(Modifier.height(18.dp))
                 Spacer(Modifier.height(18.dp))
                 // Dark storage analyzer card
                 var analyzerEntered by remember { mutableStateOf(!animationsEnabled) }
@@ -1281,43 +1287,58 @@ fun ToolsScreen(
                         }
                     }
                 }
-                ToolsSectionLabel("Clean up")
-                ToolCard(cleanUpRows, ::openTool)
-                ToolsSectionLabel("Files")
-                ToolCard(fileRows, ::openTool)
-                ToolsSectionLabel("More tools")
-                ToolCard(
-                    listOf("Backup health", "WiFi transfer", "Document scanner")
-                        .mapNotNull { a -> fileRows.firstOrNull { it.action == a } },
-                    ::openTool
+                // Collapsed groups (owner: Tools too long). Headers
+                // keep the approved order/counts; tapping one opens
+                // only that group, tapping again closes it.
+                val moreToolRows = listOf("Backup health", "WiFi transfer", "Document scanner")
+                    .mapNotNull { a -> fileRows.firstOrNull { it.action == a } }
+                val smartGroupRows = smartToolGroups.map { (label, rows) ->
+                    val meta = mapOf(
+                        "Smart & albums" to (Icons.Default.AutoAwesome to "AI search, places, memories"),
+                        "Organise" to (Icons.Default.GridView to "Clean, OCR, tags, queue"),
+                        "Share & transfer" to (Icons.Default.QrCode2 to "Nearby, QR, Wi-Fi"),
+                        "Media tools" to (Icons.Default.PlayCircle to "Edit, trim, subtitles"),
+                        "Backup & safety" to (Icons.Default.Shield to "Health, versions, migration")
+                    )[label]
+                    ToolRow(label, "${meta?.second ?: ""} \u00b7 ${rows.size} features",
+                        meta?.first ?: Icons.Default.AutoAwesome, "group:$label")
+                } + listOf(
+                    ToolRow("More ideas", "Planner, checker, quick tools \u00b7 21 features",
+                        Icons.Default.Lightbulb, "More ideas"),
+                    ToolRow("Future lab", "Honest status, nothing faked \u00b7 25 features",
+                        Icons.Default.RocketLaunch, "Future lab")
                 )
-                ToolsSectionLabel("Smart tools")
-                ToolCard(
-                    smartToolGroups.map { (label, rows) ->
-                        val meta = mapOf(
-                            "Smart & albums" to (Icons.Default.AutoAwesome to "AI search, places, memories"),
-                            "Organise" to (Icons.Default.GridView to "Clean, OCR, tags, queue"),
-                            "Share & transfer" to (Icons.Default.QrCode2 to "Nearby, QR, Wi-Fi"),
-                            "Media tools" to (Icons.Default.PlayCircle to "Edit, trim, subtitles"),
-                            "Backup & safety" to (Icons.Default.Shield to "Health, versions, migration")
-                        )[label]
-                        ToolRow(label, "${meta?.second ?: ""} · ${rows.size} features",
-                            meta?.first ?: Icons.Default.AutoAwesome, "group:$label")
-                    } + listOf(
-                        ToolRow("More ideas", "Planner, checker, quick tools · 21 features",
-                            Icons.Default.Lightbulb, "More ideas"),
-                        ToolRow("Future lab", "Honest status, nothing faked · 25 features",
-                            Icons.Default.RocketLaunch, "Future lab")
-                    )
-                ) { action ->
-                    if (action.startsWith("group:")) {
-                        val label = action.removePrefix("group:")
-                        expandedSmartGroup = if (expandedSmartGroup == label) null else label
-                    } else openTool(action)
-                }
-                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (label, rows) ->
-                    ToolsSectionLabel(label)
-                    ToolCard(rows, ::openTool)
+                listOf(
+                    Triple("Clean up", cleanUpRows.size, cleanUpRows),
+                    Triple("Files", fileRows.size, fileRows),
+                    Triple("More tools", moreToolRows.size, moreToolRows),
+                    Triple("Smart tools", smartGroupRows.size, smartGroupRows)
+                ).forEach { (label, count, rows) ->
+                    val open = expandedToolsSection == label
+                    ToolsCollapsibleLabel(label, count, open) {
+                        expandedToolsSection = if (open) null else label
+                        if (label != "Smart tools") expandedSmartGroup = null
+                    }
+                    AnimatedVisibility(
+                        visible = open,
+                        enter = expandVertically(tween(300, easing = TcEase)) + fadeIn(tween(300, easing = TcEase)),
+                        exit = shrinkVertically(tween(240, easing = TcEase)) + fadeOut(tween(180, easing = TcEase))
+                    ) {
+                        Column {
+                            ToolCard(rows) { action ->
+                                if (action.startsWith("group:")) {
+                                    val group = action.removePrefix("group:")
+                                    expandedSmartGroup = if (expandedSmartGroup == group) null else group
+                                } else openTool(action)
+                            }
+                            if (label == "Smart tools") {
+                                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (groupLabel, groupRows) ->
+                                    ToolsSectionLabel(groupLabel)
+                                    ToolCard(groupRows, ::openTool)
+                                }
+                            }
+                        }
+                    }
                 }
                 if (status != null) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(12.dp))
@@ -1329,7 +1350,7 @@ fun ToolsScreen(
             // adds 10 + 63 above it (149 total), so at 112 the last
             // row would sit under the miniplayer. 184 leaves ~35
             // clear above it.
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 184.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
                 Row(
                     Modifier.fillMaxWidth().padding(
                         top = 18.dp,
@@ -2056,6 +2077,29 @@ private fun ToolsSectionLabel(text: String) {
         Text(
             text, color = TcMutedNow, fontSize = 15.5.sp,
             fontWeight = FontWeight.Normal
+        )
+    }
+}
+
+/** Collapsible Tools group header: same label style + count + chevron. */
+@Composable
+private fun ToolsCollapsibleLabel(text: String, count: Int, open: Boolean, onToggle: () -> Unit) {
+    val chevron by animateFloatAsState(if (open) 180f else 0f, tween(260, easing = TcEase), label = "toolsChevron")
+    Row(
+        Modifier.fillMaxWidth().clickable { onToggle() }
+            .padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(5.dp).clip(CircleShape).background(TcBlue))
+        Spacer(Modifier.width(7.dp))
+        Text(text, color = TcMutedNow, fontSize = 15.5.sp, fontWeight = FontWeight.Normal)
+        Spacer(Modifier.width(7.dp))
+        Text("$count", color = TcFaintNow, fontSize = 13.sp)
+        Spacer(Modifier.weight(1f))
+        Icon(
+            Icons.Default.KeyboardArrowDown, if (open) "Collapse $text" else "Expand $text",
+            tint = TcMutedNow,
+            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = chevron }
         )
     }
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -189,23 +190,43 @@ private fun queryMedia(context: Context, images: Boolean, limit: Int): List<Medi
 }
 
 fun loadThumbnailBitmap(context: Context, uri: Uri, sizePx: Int): Bitmap? {
-    return try {
-        if (Build.VERSION.SDK_INT >= 29) {
-            context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
-        } else {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                val bytes = input.readBytes()
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    // Fast path: MediaStore content URIs. Files browser URIs are
+    // often file:// (Internal Storage), where loadThumbnail throws,
+    // so every failure falls through to sampled decode / video frame
+    // instead of leaving an icon-only tile (owner screenshot).
+    if (Build.VERSION.SDK_INT >= 29 && uri.scheme == "content") {
+        try {
+            return context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
+        } catch (_: Exception) { }
+    }
+    try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val bytes = input.readBytes()
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
                 var sample = 1
-                while (bounds.outWidth / (sample * 2) >= sizePx && bounds.outHeight / (sample * 2) >= sizePx) sample *= 2
+                while (bounds.outWidth / (sample * 2) >= sizePx &&
+                    bounds.outHeight / (sample * 2) >= sizePx) sample *= 2
                 BitmapFactory.decodeByteArray(
                     bytes, 0, bytes.size,
                     BitmapFactory.Options().apply { inSampleSize = sample }
-                )
+                )?.let { return it }
             }
         }
-    } catch (_: Exception) { null }
+    } catch (_: Exception) { }
+    // Video (or undecodable image): first frame, scaled.
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        if (Build.VERSION.SDK_INT >= 27) {
+            retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, sizePx, sizePx)
+        } else {
+            retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }
+    } catch (_: Exception) { null } finally {
+        try { retriever.release() } catch (_: Exception) { }
+    }
 }
 
 @Composable
@@ -312,7 +333,7 @@ fun GalleryScreen(onBack: () -> Unit) {
         if (result.resultCode == android.app.Activity.RESULT_OK && pendingDeleteIds.isNotEmpty()) {
             items = items.orEmpty().filter { "${it.isVideo}-${it.id}" !in pendingDeleteIds }
             selectedIds = emptySet(); selectMode = false
-            TcToaster.show("Deleted")
+            TcToaster.show("Deleted to recycle bin")
         }
         pendingDeleteIds = emptySet()
     }
@@ -622,14 +643,14 @@ fun GalleryScreen(onBack: () -> Unit) {
                         tween(200, easing = TcEase), label = "srcBg"
                     )
                     Box(
-                        Modifier.width(132.dp).height(40.dp).clip(CircleShape).background(bg)
+                        Modifier.height(37.dp).clip(CircleShape).background(bg)
                             .border(
                                 1.dp,
                                 if (selected) Color.Transparent else Color.White.copy(alpha = 0.85f),
                                 CircleShape
                             )
                             .pressScaleClick(onClick = { source = label })
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 15.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1216,7 +1237,7 @@ fun PeopleScreen(onBack: () -> Unit) {
                     color = TcMutedNow, fontSize = 13.5.sp
                 )
             }
-            SkyCircleButton(Icons.Default.Search, "Search people", { searching = !searching })
+            SkyCircleButton(Icons.Default.Search, "Search people", { searching = !searching; if (!searching) query = "" })
             Spacer(Modifier.width(10.dp))
             SkyCircleButton(Icons.Default.Tune, "Face grouping settings", { showFaceSettings = true })
         }
