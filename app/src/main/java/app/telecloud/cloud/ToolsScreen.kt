@@ -759,6 +759,7 @@ fun ToolsScreen(
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<String?>(null) }
     var extraSheet by remember { mutableStateOf<String?>(null) }
+    var expandedSmartGroup by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<ToolEntry>>(emptyList()) }
     var duplicateGroups by remember { mutableStateOf<List<List<ToolEntry>>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -975,11 +976,11 @@ fun ToolsScreen(
         ToolRow("Future lab", "25 futuristic ideas, honest status", Icons.Default.RocketLaunch, "Future lab")
     )
 
-    // What's new hub: the extra feature sheets grouped like the UI
-    // file hub, reusing the same fileRows entries so titles, icons
+    // Smart tools: feature sheets grouped like the approved UI
+    // preview list rows, reusing the same fileRows entries so titles, icons
     // and actions never drift from the Files list. Every action here
     // is an extraActions sheet opened through openTool.
-    val whatsNewGroups: List<Pair<String, List<ToolRow>>> = listOf(
+    val smartToolGroups: List<Pair<String, List<ToolRow>>> = listOf(
         "Smart & albums" to listOf(
             "AI image search", "Auto album", "Location album",
             "Memories", "Screenshots", "Family album"
@@ -988,11 +989,7 @@ fun ToolsScreen(
             "Offline folder", "Space cleaner", "Offline saved",
             "Image text search", "Document search", "Document scanner",
             "One-tap organise", "Batch rename", "Tags + favourites",
-            "Transfer queue", "Storage chart", "Archive old files",
-            "NID / passport", "Receipt expense", "Folder size + recent",
-            "File history", "Duplicates", "Large files", "Recycle bin",
-            "Downloads", "Hidden files", "Compress", "Extract", "Apps",
-            "File save · Split · Merge"
+            "Transfer queue", "Storage chart"
         ),
         "Share & transfer" to listOf(
             "Nearby Share", "QR share", "WiFi transfer", "Password ZIP",
@@ -1000,15 +997,13 @@ fun ToolsScreen(
         ),
         "Media tools" to listOf(
             "Preview formats", "Photo edit", "Video trim",
-            "Audio playlist", "PDF bookmark", "Auto subtitle",
-            "Background change", "Smaller video copy", "Resume position"
+            "Audio playlist", "PDF bookmark"
         ),
         "Backup & safety" to listOf(
             "Backup health", "Smart backup", "Version history",
             "Note + reminder", "Folder comments", "Phone migration",
             "Phone restore", "Weekly report", "Backup guard",
-            "Fingerprint lock", "Dark schedule", "Fingerprint app lock",
-            "High speed", "Widget shortcut", "More ideas", "Future lab"
+            "Fingerprint lock"
         )
     ).map { (label, actions) ->
         label to actions.mapNotNull { action ->
@@ -1045,9 +1040,7 @@ fun ToolsScreen(
         page = when (action) {
             "Compress", "Extract" -> null
             "Downloads" -> null
-            // A sheet opened from What's new closes back onto the
-            // hub, not the Tools list, so browsing can continue.
-            in extraActions -> if (page == "What's new") page else null
+            in extraActions -> null
             else -> action
         }
         when (action) {
@@ -1106,7 +1099,7 @@ fun ToolsScreen(
         status = null
     }
     // Registered after the page handler so Back closes an open extra
-    // sheet first (e.g. back onto What's new), one level at a time.
+    // sheet first, one level at a time.
     BackHandler(enabled = extraSheet != null) {
         extraSheet = null
     }
@@ -1145,16 +1138,6 @@ fun ToolsScreen(
                 HandHeading("Tools", Modifier.padding(top = 20.dp), size = 27)
                 Text("Free up space and manage your files", color = TcMutedNow, fontSize = 14.5.sp)
                 Spacer(Modifier.height(18.dp))
-                ToolCard(
-                    listOf(
-                        ToolRow(
-                            "What's new",
-                            "${whatsNewGroups.sumOf { it.second.size }} new tools, grouped by job",
-                            Icons.Default.AutoAwesome, "What's new"
-                        )
-                    ),
-                    ::openTool
-                )
                 Spacer(Modifier.height(18.dp))
                 // Dark storage analyzer card
                 var analyzerEntered by remember { mutableStateOf(!animationsEnabled) }
@@ -1301,6 +1284,40 @@ fun ToolsScreen(
                 ToolCard(cleanUpRows, ::openTool)
                 ToolsSectionLabel("Files")
                 ToolCard(fileRows, ::openTool)
+                ToolsSectionLabel("More tools")
+                ToolCard(
+                    listOf("Backup health", "WiFi transfer", "Document scanner")
+                        .mapNotNull { a -> fileRows.firstOrNull { it.action == a } },
+                    ::openTool
+                )
+                ToolsSectionLabel("Smart tools")
+                ToolCard(
+                    smartToolGroups.map { (label, rows) ->
+                        val meta = mapOf(
+                            "Smart & albums" to (Icons.Default.AutoAwesome to "AI search, places, memories"),
+                            "Organise" to (Icons.Default.GridView to "Clean, OCR, tags, queue"),
+                            "Share & transfer" to (Icons.Default.QrCode2 to "Nearby, QR, Wi-Fi"),
+                            "Media tools" to (Icons.Default.PlayCircle to "Edit, trim, subtitles"),
+                            "Backup & safety" to (Icons.Default.Shield to "Health, versions, migration")
+                        )[label]
+                        ToolRow(label, "${meta?.second ?: ""} · ${rows.size} features",
+                            meta?.first ?: Icons.Default.AutoAwesome, "group:$label")
+                    } + listOf(
+                        ToolRow("More ideas", "Planner, checker, quick tools · 21 features",
+                            Icons.Default.Lightbulb, "More ideas"),
+                        ToolRow("Future lab", "Honest status, nothing faked · 25 features",
+                            Icons.Default.RocketLaunch, "Future lab")
+                    )
+                ) { action ->
+                    if (action.startsWith("group:")) {
+                        val label = action.removePrefix("group:")
+                        expandedSmartGroup = if (expandedSmartGroup == label) null else label
+                    } else openTool(action)
+                }
+                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (label, rows) ->
+                    ToolsSectionLabel(label)
+                    ToolCard(rows, ::openTool)
+                }
                 if (status != null) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(12.dp))
                 }
@@ -1351,8 +1368,6 @@ fun ToolsScreen(
                             "Hidden files" -> if (busy) "Scanning…"
                                 else "${entries.size} items · ${tcFormatSize(entries.sumOf { it.size })}"
                             "Apps" -> appsCount?.let { "$it installed apps" } ?: "Loading…"
-                            "What's new" ->
-                                "${whatsNewGroups.sumOf { it.second.size }} new tools, grouped by job"
                             else -> null
                         }
                         if (subtitle != null) {
@@ -1521,105 +1536,6 @@ fun ToolsScreen(
                         confirmBeforeDeleting = confirmBeforeDeleting
                     ) { trashRefresh++ }
                     "Apps" -> InstalledAppsPage { appsCount = it }
-                    "What's new" -> Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState())
-                    ) {
-                        // UI file hub: dark hero, stats, group cards.
-                        // Outer column pads 184dp at the bottom,
-                        // clear of nav + miniplayer.
-                        var expandedGroup by remember { mutableStateOf<String?>(null) }
-                        val totalTools = whatsNewGroups.sumOf { it.second.size }
-                        Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(27.dp))
-                                .background(Brush.linearGradient(
-                                    listOf(Color(0xFF0B1220), Color(0xFF16233C))))
-                                .padding(18.dp)
-                        ) {
-                            Box(Modifier.clip(CircleShape)
-                                .background(TcBlue.copy(alpha = 0.28f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text("v0.5.6 · High speed, low size",
-                                    color = Color.White, fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold)
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text("Faster everywhere.\nNothing heavy added.",
-                                color = Color.White, fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold, lineHeight = 31.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Text("AI search on-device, smart albums, QR sharing, " +
-                                "Wi-Fi transfer, backup health and 20 more small " +
-                                "tools. Every card opens a working tool.",
-                                color = Color(0xFFB9C4D0), fontSize = 13.5.sp)
-                            Spacer(Modifier.height(14.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("$totalTools" to "features",
-                                    "${whatsNewGroups.size}" to "groups",
-                                    "0" to "new libraries",
-                                    "10" to "micro-motions").forEach { (value, label) ->
-                                    Column(
-                                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                            .background(Color.White.copy(alpha = 0.08f))
-                                            .padding(vertical = 10.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(value, color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                                        Text(label, color = Color(0xFFB9C4D0), fontSize = 10.5.sp)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        val groupMeta = mapOf(
-                            "Smart & albums" to (Icons.Default.AutoAwesome to "AI search, places, memories"),
-                            "Organise" to (Icons.Default.GridView to "Clean, OCR, tags, queue"),
-                            "Share & transfer" to (Icons.Default.QrCode2 to "QR, Wi-Fi, contacts"),
-                            "Media tools" to (Icons.Default.PlayCircle to "Edit, trim, subtitles"),
-                            "Backup & safety" to (Icons.Default.Shield to "Health, versions, widget")
-                        )
-                        whatsNewGroups.chunked(2).forEach { pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                pair.forEach { (label, rows) ->
-                                    val meta = groupMeta[label]
-                                    WhiteCard(
-                                        Modifier.weight(1f).pressScaleClick(pressedScale = 0.982f) {
-                                            expandedGroup = if (expandedGroup == label) null else label
-                                        },
-                                        radius = 27.dp
-                                    ) {
-                                        Column(Modifier.padding(16.dp)) {
-                                            Box(Modifier.size(46.dp).clip(CircleShape)
-                                                .background(TcBlue.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center) {
-                                                Icon(meta?.first ?: Icons.Default.AutoAwesome,
-                                                    null, tint = tcCurrentPalette().ink,
-                                                    modifier = Modifier.size(24.dp))
-                                            }
-                                            Spacer(Modifier.height(12.dp))
-                                            Text(label, fontSize = 16.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = tcCurrentPalette().ink)
-                                            Text(meta?.second ?: "", fontSize = 12.5.sp,
-                                                color = TcMutedNow)
-                                            Spacer(Modifier.height(10.dp))
-                                            Text("${rows.size} features →",
-                                                color = TcSky, fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            pair.firstOrNull { it.first == expandedGroup }?.let { (label, rows) ->
-                                ToolsSectionLabel(label)
-                                ToolCard(rows, ::openTool)
-                                Spacer(Modifier.height(12.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
                 }
                 if (status != null && !busy) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))

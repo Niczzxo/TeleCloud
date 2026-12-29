@@ -19,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -209,13 +211,30 @@ fun AutoAlbumSheet(visible: Boolean, locationMode: Boolean, onDismiss: () -> Uni
             }
             Spacer(Modifier.height(TcSpacing.md))
         }
-        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-            sections.forEach { (title, photos) ->
-                Text("$title (${photos.size})", fontWeight = FontWeight.Bold,
-                    color = TcInkNow, fontSize = 16.sp,
-                    modifier = Modifier.padding(vertical = 8.dp))
-                photos.take(8).forEach {
-                    Text(it, color = TcMutedNow, fontSize = 13.sp, maxLines = 1)
+        if (sections.isNotEmpty()) {
+            Text(if (locationMode) "Albums by place" else "Albums by date",
+                fontWeight = FontWeight.Bold, color = TcInkNow, fontSize = 17.sp)
+            Spacer(Modifier.height(TcSpacing.sm))
+            // Approved preview: white album cards, cover + name + count,
+            // bottom spacing only — no side shadow on any card.
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 6.dp)) {
+                items(sections) { (title, photos) ->
+                    Column(
+                        Modifier.width(168.dp).clip(RoundedCornerShape(24.dp))
+                            .background(tcCurrentPalette().glassSoft)
+                            .border(1.dp, tcCurrentPalette().glassLine, RoundedCornerShape(24.dp))
+                            .padding(10.dp)
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(104.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Brush.linearGradient(
+                                listOf(TcBlue, Color(0xFF7C5CFC)))))
+                        Spacer(Modifier.height(10.dp))
+                        Text(title, fontWeight = FontWeight.Bold, color = TcInkNow,
+                            fontSize = 15.sp, maxLines = 1)
+                        Text("${photos.size} photos", color = TcMutedNow, fontSize = 12.5.sp)
+                    }
                 }
             }
         }
