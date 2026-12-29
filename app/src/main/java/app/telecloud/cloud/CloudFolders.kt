@@ -2338,6 +2338,48 @@ private fun tryUnlockVault(context: Context, pin: String): ByteArray? {
     }
 }
 
+private fun normalizeRecoveryKey(key: String) = key.uppercase().filter { it.isLetterOrDigit() }
+private fun formatRecoveryKey(raw: String) = raw.chunked(4).joinToString("-")
+/** Creates/regenerates recovery key: verifies PIN, wraps same VMK under random 128-bit key. Shown once. */
+private fun createRecoveryKey(context: Context, pin: String): String? {
+    val vaultKey = tryUnlockVault(context, pin) ?: return null
+    try {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = java.security.SecureRandom()
+        val raw = (1..32).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+        val salt = VaultCrypto.newSalt(); val chars = raw.toCharArray()
+        try {
+            val wrapped = VaultCrypto.wrapVaultKey(vaultKey, chars, salt)
+            val ok = vaultPrefs(context).edit()
+                .putString("recovery_salt", VaultCrypto.encodeBase64(salt))
+                .putInt("recovery_iterations", VaultCrypto.PBKDF2_ITERATIONS)
+                .putString("recovery_wrapped_vmk", VaultCrypto.encodeBase64(wrapped)).commit()
+            return if (ok) formatRecoveryKey(raw) else null
+        } finally { chars.fill('\u0000') }
+    } catch (_: Exception) { return null } finally { VaultCrypto.wipe(vaultKey) }
+}
+/** Recovery: unwrap with recovery key, rewrap under new PIN. */
+private fun recoverVaultWithKey(context: Context, recoveryKey: String, newPin: String): Boolean {
+    val prefs = vaultPrefs(context)
+    val wrappedText = prefs.getString("recovery_wrapped_vmk", null) ?: return false
+    val chars = normalizeRecoveryKey(recoveryKey).toCharArray()
+    var vaultKey: ByteArray? = null
+    try {
+        vaultKey = VaultCrypto.unwrapVaultKey(
+            VaultCrypto.decodeBase64(wrappedText), chars,
+            VaultCrypto.decodeBase64(prefs.getString("recovery_salt", "") ?: ""),
+            prefs.getInt("recovery_iterations", VaultCrypto.PBKDF2_ITERATIONS))
+        val salt = VaultCrypto.newSalt(); val pinChars = newPin.toCharArray()
+        try {
+            val wrapped = VaultCrypto.wrapVaultKey(vaultKey, pinChars, salt)
+            return prefs.edit().putString("kdf_salt", VaultCrypto.encodeBase64(salt))
+                .putInt("kdf_iterations", VaultCrypto.PBKDF2_ITERATIONS)
+                .putString("wrapped_vmk", VaultCrypto.encodeBase64(wrapped))
+                .putInt("pin_length", newPin.length).commit()
+        } finally { pinChars.fill('\u0000') }
+    } catch (_: Exception) { return false } finally { chars.fill('\u0000'); VaultCrypto.wipe(vaultKey) }
+}
+
 private data class VaultEntry(
     val file: File,
     val displayName: String,
@@ -2663,6 +2705,7 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
     // True while the PIN is being checked off the main thread (the KDF is
     // deliberately slow); the pad look and flow stay exactly as they were.
     var verifying by remember { mutableStateOf(false) }
+    var showRecoveryUnlock by remember { mutableStateOf(false) }
 
     fun finishUnlock(vaultKey: ByteArray) {
         unlocking = true
@@ -2975,6 +3018,9 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
             }
             // HTML .cancel margin-top 16; TextButton carries its own
             // top padding, so 6dp lands the label on that line.
+            if (hasPin && prefs.contains("recovery_wrapped_vmk")) {
+                TextButton(onClick = { showRecoveryUnlock = true }, enabled = !unlocking) { Text("Forgot PIN? Use recovery key") }
+            }
             Spacer(Modifier.height(6.dp))
             TextButton(
                 onClick = onCancel, enabled = !unlocking,
@@ -3013,8 +3059,38 @@ private fun VaultStagger(
     }) {
         content()
     }
+    if (showRecoveryUnlock) {
+        var recoveryInput by remember { mutableStateOf("") }
+        var recoveryNewPin by remember { mutableStateOf("") }
+        var recoveryError by remember { mutableStateOf("") }
+        var recovering by remember { mutableStateOf(false) }
+        TcAlertDialog(
+            onDismissRequest = { if (!recovering) showRecoveryUnlock = false },
+            title = { Text("Recovery key") },
+            text = { Column {
+                Text("Enter your recovery key and choose a new 4-digit PIN.", color = TcMutedNow, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = recoveryInput, onValueChange = { recoveryInput = it.uppercase().take(48) }, label = { Text("Recovery key") }, singleLine = false, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = recoveryNewPin, onValueChange = { recoveryNewPin = it.filter { c -> c.isDigit() }.take(4) }, label = { Text("New PIN") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth())
+                if (recoveryError.isNotBlank()) { Spacer(Modifier.height(10.dp)); Text(recoveryError, color = Color(0xFFB3261E), fontSize = 13.sp) }
+            } },
+            confirmButton = { TextButton(enabled = !recovering && recoveryInput.isNotBlank() && recoveryNewPin.length == 4, onClick = {
+                recovering = true; recoveryError = ""
+                scope.launch {
+                    val ok = withContext(Dispatchers.Default) { recoverVaultWithKey(context, recoveryInput, recoveryNewPin) }
+                    recovering = false
+                    if (ok) { showRecoveryUnlock = false; status = "PIN reset. Enter your new PIN"; pin = "" }
+                    else recoveryError = "Recovery key is wrong."
+                }
+            }) { Text(if (recovering) "Checking" else "Reset PIN") } },
+            dismissButton = { TextButton(onClick = { showRecoveryUnlock = false }, enabled = !recovering) { Text("Cancel") } }
+        )
+    }
 }
-
 @Composable
 private fun VaultScreen(
     vaultKey: ByteArray, onClose: () -> Unit,
@@ -3353,8 +3429,8 @@ else "No files could be added to the vault")
  * Change PIN is real: the current PIN unwraps the vault key and the
  * same key is re-wrapped under the new PIN (files untouched).
  * Auto-lock is real: the chosen minutes are stored and enforced
- * while the vault is open. Recovery key has no backing system yet,
- * so its row says so honestly instead of pretending a key exists.
+ * while the vault is open. Recovery key wraps the same VMK under a random key shown once;
+ * forgot-PIN on the PIN pad resets the PIN with it.
  *
  * MainActivity integration: add a "VaultSettings" route; back goes
  * to Settings (HTML behaviour even when entered from the vault),
@@ -3440,19 +3516,43 @@ fun VaultSettingsScreen(
     }
 
     if (showRecovery) {
+        var recoveryPin by remember { mutableStateOf("") }
+        var generatedKey by remember { mutableStateOf<String?>(null) }
+        var recoveryError by remember { mutableStateOf("") }
+        var generating by remember { mutableStateOf(false) }
+        val hasRecovery = remember { vaultPrefs(context).contains("recovery_wrapped_vmk") }
         TcAlertDialog(
-            onDismissRequest = { showRecovery = false },
+            onDismissRequest = { if (!generating) showRecovery = false },
             title = { Text("Recovery key") },
-            text = {
-                Text(
-                    "A recovery key is not set up yet, so there is no " +
-                        "key to show. Your PIN is the only way to open " +
-                        "the vault. Keep it safe."
-                )
-            },
+            text = { Column {
+                if (generatedKey != null) {
+                    Text("Save this key somewhere safe. It is shown only once and can reset your PIN.", color = TcMutedNow, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(generatedKey!!, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = { copyText(context, "TeleCloud recovery key", generatedKey!!); TcToaster.show("Recovery key copied") }) { Text("Copy key") }
+                } else {
+                    Text(if (hasRecovery) "A recovery key is set up. Enter your PIN to create a new one; the old key will stop working." else "Enter your PIN to create a recovery key. Use it if you forget your PIN.", color = TcMutedNow, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(value = recoveryPin, onValueChange = { recoveryPin = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("Vault PIN") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth())
+                    if (recoveryError.isNotBlank()) { Spacer(Modifier.height(10.dp)); Text(recoveryError, color = Color(0xFFB3261E), fontSize = 13.sp) }
+                }
+            } },
             confirmButton = {
-                TextButton(onClick = { showRecovery = false }) { Text("OK") }
-            }
+                if (generatedKey != null) TextButton(onClick = { showRecovery = false }) { Text("Done") }
+                else TextButton(enabled = !generating && recoveryPin.isNotBlank(), onClick = {
+                    generating = true; recoveryError = ""
+                    scope.launch {
+                        val key = withContext(Dispatchers.Default) { createRecoveryKey(context, recoveryPin) }
+                        generating = false
+                        if (key != null) generatedKey = key else recoveryError = "PIN is wrong, or the vault is not set up yet."
+                    }
+                }) { Text(if (generating) "Creating" else if (hasRecovery) "Create new key" else "Create key") }
+            },
+            dismissButton = { TextButton(onClick = { showRecovery = false }, enabled = !generating) { Text("Cancel") } }
         )
     }
 

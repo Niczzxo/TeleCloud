@@ -149,7 +149,7 @@ private fun videoPermission(): String =
 private fun hasPermission(context: Context, permission: String): Boolean =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-private fun queryMedia(context: Context, images: Boolean, limit: Int): List<MediaItem> {
+private fun queryMedia(context: Context, images: Boolean, limit: Int, offset: Int = 0): List<MediaItem> {
     val collection = if (images) MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
     val idCol = if (images) MediaStore.Images.Media._ID else MediaStore.Video.Media._ID
@@ -160,9 +160,17 @@ private fun queryMedia(context: Context, images: Boolean, limit: Int): List<Medi
     val durationCol = if (images) null else MediaStore.Video.Media.DURATION
     val result = mutableListOf<MediaItem>()
     try {
-        context.contentResolver.query(
-            collection, listOfNotNull(idCol, bucketCol, dateCol, nameCol, sizeCol, durationCol).toTypedArray(), null, null, "$dateCol DESC"
-        )?.use { cursor ->
+        val projection = listOfNotNull(idCol, bucketCol, dateCol, nameCol, sizeCol, durationCol).toTypedArray()
+        val cursor = if (offset > 0 && Build.VERSION.SDK_INT >= 26) {
+            val args = android.os.Bundle().apply {
+                putStringArray(android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(dateCol))
+                putInt(android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION, android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+                putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, limit)
+                putInt(android.content.ContentResolver.QUERY_ARG_OFFSET, offset)
+            }
+            context.contentResolver.query(collection, projection, args, null)
+        } else context.contentResolver.query(collection, projection, null, null, "$dateCol DESC")
+        cursor?.use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow(idCol)
             val bucketIdx = cursor.getColumnIndex(bucketCol)
             val dateIdx = cursor.getColumnIndex(dateCol)
@@ -307,6 +315,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     val albumsGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
     var playingVideo by remember { mutableStateOf<MediaItem?>(null) }
     var viewingPhoto by remember { mutableStateOf<MediaItem?>(null) }
+    var viewerScopeKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     TcOverlayBack(enabled = playingVideo != null, hideNav = true) { playingVideo = null }
     TcOverlayBack(enabled = viewingPhoto != null, hideNav = true) { viewingPhoto = null }
     // Pinch density: live scale while pinching, clicks suppressed briefly after.
@@ -473,7 +482,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     }
     val playing = playingVideo
     if (playing != null) {
-        val videos = items.orEmpty().filter { it.isVideo }
+        val videos = items.orEmpty().filter { it.isVideo && (viewerScopeKeys.isEmpty() || "${it.isVideo}-${it.id}" in viewerScopeKeys) }
         val videoIndex = videos.indexOfFirst { it.id == playing.id }.coerceAtLeast(0)
         VideoViewerScreen(
             item = ViewerMediaItem(playing.uri, playing.name.ifBlank { playing.bucket }, playing.sizeBytes),
@@ -497,7 +506,7 @@ fun GalleryScreen(onBack: () -> Unit) {
     }
     val viewing = viewingPhoto
     if (viewing != null) {
-        val photos = items.orEmpty().filter { !it.isVideo }
+        val photos = items.orEmpty().filter { !it.isVideo && (viewerScopeKeys.isEmpty() || "${it.isVideo}-${it.id}" in viewerScopeKeys) }
         val photoIndex = photos.indexOfFirst { it.id == viewing.id }.coerceAtLeast(0)
         PhotoViewerScreen(
             items = photos.map {
@@ -919,10 +928,10 @@ fun GalleryScreen(onBack: () -> Unit) {
                                                                 selectedIds = if (key in selectedIds) {
                                                                     selectedIds - key
                                                                 } else selectedIds + key
-                                                            } else if (item.isVideo) {
-                                                                playingVideo = item
                                                             } else {
-                                                                viewingPhoto = item
+                                                                // UI file: viewer scope is the tapped day section.
+                                                                viewerScopeKeys = sectionItems.map { "${it.isVideo}-${it.id}" }.toSet()
+                                                                if (item.isVideo) playingVideo = item else viewingPhoto = item
                                                             }
                                                         },
                                                         onLongClick = {
@@ -1089,7 +1098,16 @@ fun PeopleScreen(onBack: () -> Unit) {
         if (scanning) return
         scanning = true; scanned = 0; totalToScan = 0; scanError = null
         try {
-            val photos = withContext(Dispatchers.IO) { queryMedia(context, true, 300) }
+            val photos = withContext(Dispatchers.IO) {
+                val all = mutableListOf<MediaItem>(); var offset = 0
+                while (true) {
+                    val batch = queryMedia(context, true, 300, offset)
+                    if (batch.isEmpty()) break
+                    all += batch; offset += batch.size
+                    if (batch.size < 300) break
+                }
+                all
+            }
             photoItems = photos.associateBy { it.id }
             if (!force) {
                 migrateLegacyPeopleDecisions(context, indexState)
@@ -1974,41 +1992,58 @@ private fun FaceGroupingSettingsScreen(
 @Composable
 fun StarredScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val starredFolders = remember {
-        val prefs = context.getSharedPreferences("telecloud_cloud_folders", Context.MODE_PRIVATE)
-        val raw = prefs.getString("folders", "[]") ?: "[]"
-        try {
+    var grid by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val entries = remember(refresh) {
+        val stored = StarredStore.load(context)
+        val folders = try {
+            val raw = context.getSharedPreferences("telecloud_cloud_folders", Context.MODE_PRIVATE).getString("folders", "[]") ?: "[]"
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { i ->
                 val obj = array.optJSONObject(i) ?: return@mapNotNull null
-                if (obj.optBoolean("starred", false)) obj.optString("name", "") else null
-            }.filter { it.isNotBlank() }
+                if (obj.optBoolean("starred", false)) StarredEntry("folder:" + obj.optString("name"), obj.optString("name"), "Starred cloud folder", "", true) else null
+            }.filter { it.name.isNotBlank() }
         } catch (_: Exception) { emptyList() }
+        // Legacy device stars (uri only) still show.
+        val legacy = MediaStars.load(context).filter { uri -> stored.none { it.key == uri } }
+            .map { StarredEntry(it, Uri.parse(it).lastPathSegment ?: "Starred file", "Device file", it, false) }
+        (stored + folders + legacy).distinctBy { it.key }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = tcScreenBottomPadding())) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             BlackCircleButton(Icons.Default.ArrowBack, "Back", onBack)
             Spacer(Modifier.width(10.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 HandHeading("Starred", size = 27)
-                Text("Your starred cloud folders", color = TcMutedNow, fontSize = 13.5.sp)
+                Text(if (entries.isEmpty()) "Nothing starred yet" else "${entries.size} starred", color = TcMutedNow, fontSize = 13.5.sp)
             }
+            WhiteCircleButton(if (grid) Icons.Default.ViewList else Icons.Default.GridView, "List or grid view") { grid = !grid }
         }
-        if (starredFolders.isEmpty()) {
-            EmptyState(
-                Icons.Default.StarBorder, "Nothing starred yet",
-                "Star a cloud folder on Home and it will appear here."
-            )
+        if (entries.isEmpty()) {
+            EmptyState(Icons.Default.Star, "No starred files", "Tap the star on any cloud or device file\nand it will show up here.")
+        } else if (grid) {
+            LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
+                items(entries, key = { it.key }) { entry ->
+                    Column(Modifier.clip(RoundedCornerShape(14.dp)).background(TcCardNow).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(if (entry.key.startsWith("folder:")) Icons.Default.Folder else Icons.Default.Description, null, tint = TcBlue, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text(entry.name, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { StarredStore.remove(context, entry.key); refresh++ }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Star, "Remove star", tint = TcFolderYellow, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         } else {
             WhiteCard(Modifier.fillMaxWidth()) {
-                Column {
-                    starredFolders.forEachIndexed { index, name ->
-                        ToolRowContent(Icons.Default.Folder, name, "Starred cloud folder") {
-                            Icon(Icons.Default.Star, null, tint = TcFolderYellow)
+                Column(Modifier.padding(horizontal = 17.dp, vertical = 6.dp)) {
+                    entries.forEachIndexed { index, entry ->
+                        ToolRowContent(if (entry.key.startsWith("folder:")) Icons.Default.Folder else Icons.Default.Description, entry.name, entry.meta) {
+                            IconButton(onClick = { StarredStore.remove(context, entry.key); refresh++ }) {
+                                Icon(Icons.Default.Star, "Remove star", tint = TcFolderYellow)
+                            }
                         }
-                        if (index != starredFolders.lastIndex) {
-                            HorizontalDivider(color = TcDividerNow, modifier = Modifier.padding(start = 82.dp))
-                        }
+                        if (index != entries.lastIndex) HorizontalDivider(color = TcDividerNow, modifier = Modifier.padding(start = 65.dp))
                     }
                 }
             }

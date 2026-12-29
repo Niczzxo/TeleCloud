@@ -431,6 +431,7 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
     val filesUiState = remember { FilesUiState() }
     val searchUiState = remember { SearchUiState() }
     var mediaViewer by remember { mutableStateOf<MediaViewerState?>(null) }
+    var docViewer by remember { mutableStateOf<DocViewerState?>(null) }
     // Standalone Saved Messages open signal (Overview tile) and a
     // cloud folder to open on the Cloud tab (cloud search result).
     var savedOpenSignal by remember { mutableIntStateOf(0) }
@@ -1035,6 +1036,10 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
             )
             return
         }
+        if (isDocPreviewable(document.name ?: "")) {
+            docViewer = DocViewerState(document.uri, document.name ?: "Document", document.length(), false)
+            return
+        }
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 // Internal Storage files carry file:// uris, which
@@ -1075,6 +1080,8 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
                 }.coerceAtLeast(0),
                 isVideo = kind == FileKind.Videos
             )
+        } else if (file.downloadedPath.isNotBlank() && File(file.downloadedPath).isFile && isDocPreviewable(file.name)) {
+            docViewer = DocViewerState(Uri.fromFile(File(file.downloadedPath)), file.name, file.size, true)
         } else if (file.downloadedPath.isNotBlank() &&
             File(file.downloadedPath).isFile
         ) {
@@ -1167,7 +1174,7 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
     // tab history. Dialogs/sheets consume Back in their own window
     // before this handler is reached.
     BackHandler(
-        enabled = !showSplash && !showOnboarding && (mediaViewer != null ||
+        enabled = !showSplash && !showOnboarding && (docViewer != null || mediaViewer != null ||
             tcBackStack.hasHandlers || nowPlayingOpen ||
             originStack.isNotEmpty() || settingsOpen || overviewOpen ||
             cloudGalleryOpen || cloudSearchOpen || libraryPage != null ||
@@ -1175,6 +1182,7 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
             tabHistory.isNotEmpty() || selected != Tab.Home)
     ) {
         when {
+            docViewer != null -> docViewer = null
             mediaViewer != null -> mediaViewer = null
             tcBackStack.pop() -> Unit
             nowPlayingOpen -> nowPlayingOpen = false
@@ -1787,7 +1795,7 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
                         authStage == TelegramAuthUiState.Stage.CHECKING_CODE ||
                         authStage == TelegramAuthUiState.Stage.WAITING_FOR_PASSWORD ||
                         authStage == TelegramAuthUiState.Stage.CHECKING_PASSWORD)
-                val hideNav = imeVisible || noNavAuth || mediaViewer != null ||
+                val hideNav = imeVisible || noNavAuth || mediaViewer != null || docViewer != null ||
                     tcBackStack.navHiddenCount > 0
                 AnimatedVisibility(
                     visible = !hideNav,
@@ -1851,6 +1859,13 @@ private fun TeleCloudApp(heavyInitEnabled: Boolean = true) {
                         )
                     }
                 }
+            }
+            val doc = docViewer
+            if (doc != null) {
+                DocViewerScreen(doc, onClose = { docViewer = null }, onTransfer = {
+                    if (doc.cloud) TcToaster.show("Already downloaded to this phone")
+                    else TcToaster.show("Use Upload to Telegram from file actions")
+                })
             }
             val viewer = mediaViewer
             if (viewer != null) {
@@ -2231,6 +2246,8 @@ private fun DeviceFileActionsSheet(
                     "Shows in Library › Starred"
                 ) {
                     starred = MediaStars.toggle(context, document.uri)
+                    if (starred) StarredStore.put(context, StarredEntry(document.uri.toString(), name, "Device · " + tcFormatSize(document.length()), document.uri.toString(), false))
+                    else StarredStore.remove(context, document.uri.toString())
                     TcToaster.show(if (starred) "Starred" else "Star removed")
                     onDismiss()
                 }
@@ -2422,6 +2439,8 @@ private fun CloudFileActionsSheet(
                     true
                 }
                 starPrefs.edit().putStringSet("starred", current).apply()
+                if (starred) StarredStore.put(context, StarredEntry("cloud:" + file.messageId, file.name, "Cloud · " + tcFormatSize(file.size), file.downloadedPath, true))
+                else StarredStore.remove(context, "cloud:" + file.messageId)
                 TcToaster.show(if (starred) "Starred" else "Star removed")
                 onDismiss()
             }
