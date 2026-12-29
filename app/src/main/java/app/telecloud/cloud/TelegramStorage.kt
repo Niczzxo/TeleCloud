@@ -1173,7 +1173,12 @@ data class PhotoAutoSyncRowData(
     val enabled: Boolean,
     val photosBackedUp: Int,
     val pendingPhotos: Int?,
-    val upToDate: Boolean?
+    val upToDate: Boolean?,
+    val videosBackedUp: Int = 0,
+    val pendingVideos: Int? = null,
+    /** Exact one-line waiting reason (flood/Wi-Fi/charging/permission/
+     *  All Backup setting up), null when backup can run now. */
+    val waitingReason: String? = null
 )
 
 class TelegramStorage(
@@ -2562,6 +2567,16 @@ class TelegramStorage(
         }
         post(callback, result)
         waiters.forEach { post(it, result) }
+        // Setup finishing (incl. the flood-delayed automatic retry)
+        // must start auto-backup by itself: before this, a backup run
+        // that arrived while All Backup was unmapped drained as
+        // "success" and nothing re-enqueued it, so backup silently
+        // waited for the hourly job or the next app open.
+        try {
+            if (autoSyncAllBackupReady(appContext)) {
+                AutoSyncScheduler.enqueueCatchUpIfIdle(appContext)
+            }
+        } catch (_: Exception) { }
     }
 
     /**
@@ -5068,9 +5083,27 @@ class TelegramStorage(
             }
         }
 
+        // Persist a tab id the moment Telegram returns it, before
+        // verification: if the process dies or a flood wait hits
+        // during verify, the next run edits THIS tab instead of
+        // relying on UpdateChatFolders having arrived and creating
+        // a second "TeleCloud" tab (groups then look like they are
+        // not inside any folder).
+        fun persistTabId(folderId: Int) {
+            if (folderId == 0) return
+            val fresh = layout()
+            if (fresh.chatFolderId != folderId) {
+                persistLayout(fresh.copy(chatFolderId = folderId))
+            }
+        }
+
         // Only claim the tab once Telegram confirms all 6 groups are
         // really included in it and no old channel id remains.
-        fun verifyTab(folderId: Int) {
+        // Read-back can lag the create/edit by a moment, so a
+        // missing/stale read is re-verified once after a short wait
+        // before it is reported as not confirmed.
+        fun verifyTab(folderId: Int, retried: Boolean = false) {
+            persistTabId(folderId)
             val get = TdApi.GetChatFolder().apply { chatFolderId = folderId }
             send(get) { result, error ->
                 val folder = result as? TdApi.ChatFolder
@@ -5096,6 +5129,11 @@ class TelegramStorage(
                             layout.copy(chatFolderId = folderId)
                         )
                     )
+                    folder != null && !retried &&
+                        (missing.isNotEmpty() || stalePresent.isNotEmpty()) ->
+                        mainHandler.postDelayed(
+                            { verifyTab(folderId, retried = true) }, 1500L
+                        )
                     else -> callback(
                         StorageResult.Failure(
                             "The \"$CHAT_FOLDER_NAME\" tab could not be " +
@@ -5123,6 +5161,7 @@ class TelegramStorage(
             send(create) { result, error ->
                 val info = result as? TdApi.ChatFolderInfo
                 if (info != null) {
+                    persistTabId(info.id)
                     verifyTab(info.id)
                 } else {
                     callback(
@@ -5133,6 +5172,7 @@ class TelegramStorage(
         }
 
         fun editTab(folderId: Int) {
+            persistTabId(folderId)
             val get = TdApi.GetChatFolder().apply { chatFolderId = folderId }
             send(get) { result, error ->
                 val existing = result as? TdApi.ChatFolder
@@ -5950,7 +5990,12 @@ class TelegramStorage(
                     enabled = store.enabled && !store.paused,
                     photosBackedUp = counts.photoBackedUp,
                     pendingPhotos = counts.photoPending,
-                    upToDate = counts.photoPending?.let { it == 0 }
+                    upToDate = counts.photoPending?.let { it == 0 },
+                    videosBackedUp = counts.videoBackedUp,
+                    pendingVideos = counts.videoPending,
+                    waitingReason = autoSyncWaitingReason(
+                        appContext, manager.isAuthorized
+                    )
                 )
             } catch (_: Exception) {
                 PhotoAutoSyncRowData(

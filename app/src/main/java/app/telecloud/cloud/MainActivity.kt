@@ -1364,11 +1364,9 @@ private fun TeleCloudApp() {
                                     }
                                 },
                                 onBackUpEntirePhone = {
-                                    val store = AutoSyncStore(context)
-                                    store.enabled = true
-                                    store.paused = false
-                                    store.baselineSec = 0
-                                    ensureAutoSyncRunning(context)
+                                    // Forced catch-up via the shared
+                                    // toggle path, not unforced ensure.
+                                    setAutoBackupEnabled(context, true)
                                     TcToaster.show("Backing up photos to Telegram in batches. Duplicates are skipped.")
                                 }
                             )
@@ -6337,12 +6335,7 @@ private fun SavedMessagesScreen(
                 ) {
                     showSyncSheet = false
                     val next = !syncStore.enabled
-                    syncStore.enabled = next
-                    if (next) {
-                        syncStore.paused = false
-                        ensureAutoSyncRunning(context)
-                        AutoSyncScheduler.syncNow(context, force = true)
-                    }
+                    setAutoBackupEnabled(context, next)
                     syncVersion++
                     TcToaster.show(if (next) "Image auto-sync on"
                         else "Image auto-sync off")

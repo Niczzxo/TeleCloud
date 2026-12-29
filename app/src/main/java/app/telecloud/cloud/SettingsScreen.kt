@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -145,6 +146,20 @@ fun SettingsScreen(
     val autoSyncStore = remember { AutoSyncStore(context) }
     var imageAutoSync by remember { mutableStateOf(autoSyncStore.enabled) }
     var backupMode by remember { mutableStateOf(autoSyncStore.mode) }
+    // Exact one-line backup status (pending reason), refreshed so a
+    // flood pause / Wi-Fi wait is visible here, not only in the card.
+    var backupStatusLine by remember {
+        mutableStateOf(autoSyncWaitingReason(context, telegramConnected))
+    }
+    LaunchedEffect(telegramConnected) {
+        while (true) {
+            backupStatusLine =
+                autoSyncWaitingReason(context, telegramConnected)
+            imageAutoSync = autoSyncStore.enabled
+            backupMode = autoSyncStore.mode
+            delay(5000)
+        }
+    }
     var pinStep by remember { mutableStateOf<String?>(null) }
     var pinEntry by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf("") }
@@ -382,23 +397,22 @@ fun SettingsScreen(
         )
         SettingsToggleRow(
             Icons.Default.Image, "Image auto-sync",
-            if (telegramConnected) {
-                "All photos and videos back up to All Backup"
-            } else {
-                "Connect Telegram first, then new photos upload automatically"
-            },
+            backupStatusLine
+                ?: "All photos and videos back up to All Backup",
             imageAutoSync
         ) { on ->
             imageAutoSync = on
-            autoSyncStore.enabled = on
-            if (on) {
-                AutoSyncScheduler.schedule(context)
-                if (telegramConnected) AutoSyncScheduler.syncNow(context, force = false)
-                toast("Backup on. Checking pending photos and videos.")
-            } else {
-                AutoSyncScheduler.cancel(context)
-                toast("Backup off. Pending files are kept.")
-            }
+            // One shared toggle path: ON clears any legacy pause and
+            // immediately enqueues a forced catch-up (the old code
+            // enqueued unforced and only when connected, so Wi-Fi-only
+            // or a stale pause silently ate the toggle-on run).
+            setAutoBackupEnabled(context, on)
+            backupStatusLine =
+                autoSyncWaitingReason(context, telegramConnected)
+            toast(
+                if (on) "Backup on. Checking pending photos and videos."
+                else "Backup off. Pending files are kept."
+            )
         }
         // Backup using: exactly the three backup options, same chips
         // as the Home auto-backup card, in a Settings glass row.

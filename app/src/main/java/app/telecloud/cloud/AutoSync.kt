@@ -301,6 +301,7 @@ object AutoSyncScheduler {
     // leaves a second periodic job running beside the new one.
     private const val PERIODIC_NAME = "telecloud_photo_autosync"
     private const val ONETIME_NAME = "telecloud_photo_autosync_now"
+    private const val DELAYED_NAME = "telecloud_photo_autosync_delayed"
 
     private fun constraints(store: AutoSyncStore, force: Boolean): Constraints {
         val builder = Constraints.Builder()
@@ -369,6 +370,55 @@ object AutoSyncScheduler {
         return true
     }
 
+    /**
+     * Persisted delayed run (WorkManager initial delay survives process
+     * death and reboot, unlike an in-process Handler). Used when backup
+     * is blocked by the All Backup setup flood pause: the queue itself
+     * wakes up at Telegram's retry-after time instead of draining with
+     * a success result and waiting for the hourly job / next app open.
+     */
+    fun syncDelayed(context: Context, delayMs: Long, force: Boolean = false): Boolean {
+        val store = AutoSyncStore(context)
+        if (!store.enabled || store.paused) return false
+        val request = OneTimeWorkRequestBuilder<AutoSyncWorker>()
+            .setConstraints(constraints(store, force))
+            .setInputData(workDataOf(KEY_FORCE to force))
+            .setInitialDelay(delayMs.coerceAtLeast(1_000L), TimeUnit.MILLISECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            DELAYED_NAME, ExistingWorkPolicy.REPLACE, request
+        )
+        return true
+    }
+
+    /**
+     * Enqueues a catch-up run only when no one-time/delayed run is
+     * already queued or running, so setup completion never replaces
+     * a user's forced Sync now with an unforced run (which Wi-Fi-only
+     * would then block).
+     */
+    fun enqueueCatchUpIfIdle(context: Context) {
+        val store = AutoSyncStore(context)
+        if (!store.enabled || store.paused) return
+        val workManager = WorkManager.getInstance(context)
+        try {
+            val oneTime = workManager.getWorkInfosForUniqueWork(ONETIME_NAME)
+            val delayed = workManager.getWorkInfosForUniqueWork(DELAYED_NAME)
+            oneTime.addListener({
+                val active = try {
+                    (oneTime.get() + delayed.get()).any {
+                        it.state == WorkInfo.State.ENQUEUED ||
+                            it.state == WorkInfo.State.RUNNING ||
+                            it.state == WorkInfo.State.BLOCKED
+                    }
+                } catch (_: Exception) { false }
+                if (!active) syncNow(context, force = false)
+            }, ContextCompat.getMainExecutor(context))
+        } catch (_: Exception) {
+            syncNow(context, force = false)
+        }
+    }
+
     fun cancelPeriodic(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_NAME)
     }
@@ -376,6 +426,7 @@ object AutoSyncScheduler {
     fun cancel(context: Context) {
         cancelPeriodic(context)
         WorkManager.getInstance(context).cancelUniqueWork(ONETIME_NAME)
+        WorkManager.getInstance(context).cancelUniqueWork(DELAYED_NAME)
     }
 
     const val KEY_FORCE = "force"
@@ -452,80 +503,126 @@ private fun isChargingNow(context: Context): Boolean {
     return try { manager.isCharging } catch (_: Exception) { false }
 }
 
+/** Clock label for a flood deadline, e.g. "6:42 PM". */
+fun autoSyncClockLabel(epochMs: Long): String =
+    SimpleDateFormat("h:mm a", Locale.US).format(Date(epochMs))
+
+/**
+ * Pure one-line waiting-reason decision (JVM-testable, no Android
+ * types). Order matters: off/paused, login, permission, then the All
+ * Backup target — flood pause first, because "tap Set up storage"
+ * during a flood wait is wrong: setup is already running/paused by
+ * Telegram and resumes by itself at [floodUntilMs]. Then the backup
+ * option (Wi-Fi / charging / internet). Null = can run now.
+ */
+object BackupGate {
+    fun waitingReason(
+        enabled: Boolean,
+        paused: Boolean,
+        telegramConnected: Boolean,
+        photoFull: Boolean,
+        videoFull: Boolean,
+        partial: Boolean,
+        allBackupReady: Boolean,
+        allBackupChatId: Long,
+        floodUntilMs: Long,
+        nowMs: Long,
+        mode: BackupMode,
+        hasInternet: Boolean,
+        unmetered: Boolean,
+        charging: Boolean
+    ): String? {
+        if (!enabled) return "Backup is off. Pending photos and videos " +
+            "are kept and will upload when you turn backup on."
+        if (paused) return "Backup is paused. Pending photos and " +
+            "videos are kept. Tap Resume or Sync now to continue."
+        if (!telegramConnected) return "Telegram login needed. Backup " +
+            "stays on and will start after you sign in."
+        if (!photoFull && !videoFull && !partial) {
+            return "Permission needed: allow photos and videos so " +
+                "backup can see them. Backup stays on."
+        }
+        if (!photoFull || !videoFull) {
+            return if (partial) {
+                "Permission needed: only selected photos and videos " +
+                    "can back up. Allow full access to back up " +
+                    "everything. Backup stays on."
+            } else {
+                "Permission needed: " +
+                    (if (!photoFull) "photos" else "videos") +
+                    " access is not allowed, so those files are not " +
+                    "backed up. Backup stays on."
+            }
+        }
+        if (!allBackupReady) {
+            if (floodUntilMs > nowMs) {
+                return "All Backup setting up: paused by Telegram " +
+                    "(flood wait) until ${autoSyncClockLabel(floodUntilMs)}. " +
+                    "Backup starts automatically after that; " +
+                    "pending files are kept."
+            }
+            return if (allBackupChatId == 0L) {
+                "All Backup setting up: the All Backup group is not " +
+                    "ready yet. It finishes automatically; pending " +
+                    "files are kept."
+            } else {
+                "All Backup setting up: its forum group/topic is not " +
+                    "verified yet, so uploads cannot go there. It " +
+                    "finishes automatically; pending files are kept."
+            }
+        }
+        return when (mode) {
+            BackupMode.WIFI_ONLY -> when {
+                !hasInternet -> "Waiting for Wi-Fi. Backup option: " +
+                    "Wi-Fi only. Tap Sync now to upload once on " +
+                    "this connection."
+                !unmetered -> "Waiting for Wi-Fi, you are on mobile " +
+                    "data. Backup option: Wi-Fi only. Tap Sync now " +
+                    "to upload once on mobile data, or choose " +
+                    "Wi-Fi + mobile data."
+                else -> null
+            }
+            BackupMode.CHARGING_ONLY -> when {
+                !charging -> "Waiting for charging. Backup option: " +
+                    "Charging only. Tap Sync now to upload once " +
+                    "without charging."
+                !hasInternet -> "Waiting for internet connection. " +
+                    "Backup option: Charging only."
+                else -> null
+            }
+            BackupMode.WIFI_AND_MOBILE ->
+                if (!hasInternet) {
+                    "Waiting for internet connection. Backup " +
+                        "option: Wi-Fi + mobile data."
+                } else null
+        }
+    }
+}
+
 /**
  * The exact reason backup is waiting, in plain words, or null when it
  * can run now. The toggle state is never changed by any of these.
  */
 fun autoSyncWaitingReason(context: Context, telegramConnected: Boolean): String? {
     val store = AutoSyncStore(context)
-    if (!store.enabled) {
-        return "Backup is off. Pending photos and videos are kept and " +
-            "will upload when you turn backup on."
-    }
-    if (store.paused) {
-        return "Backup is paused. Pending photos and videos are kept. " +
-            "Tap Resume or Sync now to continue."
-    }
-    if (!telegramConnected) {
-        return "Telegram login needed. Backup stays on and will start " +
-            "after you sign in."
-    }
     val access = mediaAccess(context)
-    if (!access.photoAccess && !access.videoAccess) {
-        return "Permission needed: allow photos and videos so backup " +
-            "can see them. Backup stays on."
-    }
-    if (!access.photoFull || !access.videoFull) {
-        return if (access.partial) {
-            "Permission needed: only selected photos and videos can " +
-                "back up. Allow full access to back up everything. " +
-                "Backup stays on."
-        } else {
-            "Permission needed: " +
-                (if (!access.photoFull) "photos" else "videos") +
-                " access is not allowed, so those files are not " +
-                "backed up. Backup stays on."
-        }
-    }
     val layout = TelegramStorage.get(context).layout()
-    if (layout.allBackupChatId == 0L) {
-        return "Storage setup needed: the All Backup group is not set " +
-            "up yet. Tap Set up storage. Pending files are kept."
-    }
-    if (!layout.isVerifiedGroup(layout.allBackupChatId) ||
-        layout.defaultTopicId(StorageRouting.ALL_BACKUP_KEY) == null
-    ) {
-        return "Storage setup needed: All Backup is not a verified " +
-            "forum group with its All Backup topic yet, so uploads " +
-            "cannot go there. Tap Set up storage to fix it. " +
-            "Pending files are kept."
-    }
-    return when (store.mode) {
-        BackupMode.WIFI_ONLY -> when {
-            !hasInternetNetwork(context) ->
-                "Waiting for Wi-Fi. Backup option: Wi-Fi only. " +
-                    "Tap Sync now to upload once on this connection."
-            !isOnUnmeteredNetwork(context) ->
-                "Waiting for Wi-Fi, you are on mobile data. " +
-                    "Backup option: Wi-Fi only. Tap Sync now to " +
-                    "upload once on mobile data, or choose " +
-                    "Wi-Fi + mobile data."
-            else -> null
-        }
-        BackupMode.CHARGING_ONLY ->
-            if (!isChargingNow(context)) {
-                "Waiting for charging. Backup option: Charging only. " +
-                    "Tap Sync now to upload once without charging."
-            } else if (!hasInternetNetwork(context)) {
-                "Waiting for internet connection. Backup option: " +
-                    "Charging only."
-            } else null
-        BackupMode.WIFI_AND_MOBILE ->
-            if (!hasInternetNetwork(context)) {
-                "Waiting for internet connection. Backup option: " +
-                    "Wi-Fi + mobile data."
-            } else null
-    }
+    return BackupGate.waitingReason(
+        enabled = store.enabled,
+        paused = store.paused,
+        telegramConnected = telegramConnected,
+        photoFull = access.photoFull,
+        videoFull = access.videoFull,
+        partial = access.partial,
+        allBackupReady = autoSyncAllBackupReady(context),
+        allBackupChatId = layout.allBackupChatId,
+        floodUntilMs = TelegramStorage.get(context).setupNextRetryAtMs(),
+        nowMs = System.currentTimeMillis(),
+        mode = store.mode,
+        hasInternet = hasInternetNetwork(context),
+        unmetered = isOnUnmeteredNetwork(context),
+        charging = isChargingNow(context)
+    )
 }
 
 /**
@@ -828,18 +925,34 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // the wrong place and there is no Saved Messages fallback.
         val storage = TelegramStorage.get(applicationContext)
         if (!autoSyncAllBackupReady(applicationContext)) {
-            val layout = storage.layout()
-            store.lastStatus = if (layout.allBackupChatId == 0L) {
-                "Storage setup needed: the All Backup group is not " +
-                    "set up yet. Open Backup settings and tap Set up " +
-                    "storage. Pending files are kept."
-            } else {
-                "Storage setup needed: All Backup is not a verified " +
-                    "forum group with its All Backup topic yet, so " +
-                    "uploads cannot go there. Open Backup settings " +
-                    "and tap Set up storage to fix it. Pending " +
-                    "files are kept."
+            // Root cause of "auto backup hocche na" after the flood:
+            // this used to return success and drain the queue, and
+            // nothing re-enqueued backup when setup later finished
+            // (flood-delayed setup retry only ran ensureStorage).
+            // Now: kick setup (single-flight, flood-gated inside),
+            // persist a delayed backup run at the flood deadline
+            // (or 2 min) so the queue survives process death, and
+            // say the exact reason. Setup completion also enqueues
+            // backup from TelegramStorage.finishSetup.
+            val force = inputData.getBoolean(
+                AutoSyncScheduler.KEY_FORCE, false
+            )
+            storage.ensureStorage {
+                if (autoSyncAllBackupReady(applicationContext)) {
+                    AutoSyncScheduler.syncNow(applicationContext, force)
+                }
             }
+            val floodRemaining = storage.floodPauseRemainingMs()
+            AutoSyncScheduler.syncDelayed(
+                applicationContext,
+                delayMs = if (floodRemaining > 0) {
+                    floodRemaining + TelegramFloodWait.BUFFER_MS
+                } else 120_000L,
+                force = force
+            )
+            store.lastStatus = autoSyncWaitingReason(
+                applicationContext, telegramConnected = true
+            ) ?: "All Backup setting up. Pending files are kept."
             return Result.success()
         }
         val targetLabel = "All Backup"
@@ -1016,6 +1129,27 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 applicationContext,
                 force = inputData.getBoolean(AutoSyncScheduler.KEY_FORCE, false)
             )
+        }
+        // A flood failure must not retry on WorkManager backoff
+        // (early retries deepen the flood): queue one persisted run
+        // at Telegram's deadline and say so in the status line.
+        val floodFailure = failures.any { TelegramFloodWait.isFlood(it) }
+        if (floodFailure) {
+            val remaining = storage.floodPauseRemainingMs()
+            AutoSyncScheduler.syncDelayed(
+                applicationContext,
+                delayMs = if (remaining > 0) {
+                    remaining + TelegramFloodWait.BUFFER_MS
+                } else 120_000L,
+                force = inputData.getBoolean(
+                    AutoSyncScheduler.KEY_FORCE, false
+                )
+            )
+            store.lastStatus = "Backup paused by Telegram (flood " +
+                "wait) until " +
+                autoSyncClockLabel(storage.setupNextRetryAtMs()) +
+                ". It resumes automatically; pending files are kept."
+            return Result.success()
         }
         return if (failed > 0 && runAttemptCount < 3) Result.retry() else Result.success()
     }
@@ -1355,12 +1489,29 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                 "Telegram login needed. Backup stays on."
             !access.anyAccess ->
                 "Permission needed: allow photos and videos first. Backup stays on."
-            !allBackupReady ->
-                "Storage setup needed. Tap Set up storage first. Pending files are kept."
+            !allBackupReady -> waitingReason
+                ?: "All Backup setting up. Pending files are kept."
             else -> null
         }
         if (hardBlock != null) {
             TcToaster.show(hardBlock)
+            // Sync now while All Backup is still setting up (incl.
+            // flood pause) must not be a dead end: start/queue setup
+            // and a persisted delayed backup run at the deadline.
+            if (!allBackupReady && telegramConnectedState.value &&
+                access.anyAccess
+            ) {
+                TelegramStorage.get(context).ensureStorage { }
+                val remaining = TelegramStorage.get(context)
+                    .floodPauseRemainingMs()
+                AutoSyncScheduler.syncDelayed(
+                    context,
+                    delayMs = if (remaining > 0) {
+                        remaining + TelegramFloodWait.BUFFER_MS
+                    } else 120_000L,
+                    force = true
+                )
+            }
             refreshStatus()
             return
         }
@@ -1434,7 +1585,10 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
     }
     val statusLine = when {
         currentLine.isNotBlank() && enabled && !paused -> currentLine
-        waitingReason != null -> waitingReason.orEmpty()
+        waitingReason != null ->
+            if ((pendingTotal ?: 0) > 0) {
+                "$pendingTotal pending · ${waitingReason.orEmpty()}"
+            } else waitingReason.orEmpty()
         counts == null ->
             "On. Checking pending photos and videos. " +
                 "Backup option: ${mode.label}."

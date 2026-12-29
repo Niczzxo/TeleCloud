@@ -11,7 +11,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -378,6 +383,26 @@ fun CloudFoldersScreen(
                     hour < 17 -> "Good afternoon"
                     else -> "Good evening"
                 }
+                // Connected pulse: avatar green dot and the dark
+                // card status dot breathe together, slow and subtle
+                // (1.6s reverse, TcEase); static when reduced motion
+                // is on or Telegram is not connected.
+                val connectedPulse: Float =
+                    if (telegramConnected && animationsEnabled) {
+                        val transition = rememberInfiniteTransition(
+                            label = "connectedPulse"
+                        )
+                        val pulse by transition.animateFloat(
+                            initialValue = 1f, targetValue = 1.16f,
+                            animationSpec = infiniteRepeatable(
+                                tween(1600, easing = TcEase),
+                                RepeatMode.Reverse
+                            ),
+                            label = "connectedPulseScale"
+                        )
+                        pulse
+                    } else 1f
+                HomeRise("homeGreeting", 0) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 20.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -415,24 +440,55 @@ fun CloudFoldersScreen(
                                 // HTML .gdot: 12 total, 2.5 #e8edf2 border,
                                 // right 1 / bottom 1 inside the ring.
                                 Modifier.padding(end = 1.dp, bottom = 1.dp)
-                                    .size(12.dp).clip(CircleShape).background(TcGreen)
+                                    .size(12.dp)
+                                    .graphicsLayer {
+                                        scaleX = connectedPulse
+                                        scaleY = connectedPulse
+                                    }
+                                    .clip(CircleShape).background(TcGreen)
                                     .border(2.5.dp, Color(0xFFE8EDF2), CircleShape)
                             )
                         }
                     }
                 }
+                }
                 Spacer(Modifier.height(13.dp))
+                HomeRise("homeSearch", 1) {
+                // Search pill press feedback: gentle scale plus the
+                // icon nudges toward the text, 160ms TcEase; final
+                // state instantly when reduced motion is on. Same
+                // size, colours and copy as the HTML pill.
+                val searchInteraction = remember { MutableInteractionSource() }
+                val searchPressed by searchInteraction.collectIsPressedAsState()
+                val searchScale by animateFloatAsState(
+                    if (searchPressed && animationsEnabled) 0.985f else 1f,
+                    tween(if (animationsEnabled) 160 else 0, easing = TcEase),
+                    label = "homeSearchPress"
+                )
+                val searchIconShift by animateFloatAsState(
+                    if (searchPressed && animationsEnabled) 1f else 0f,
+                    tween(if (animationsEnabled) 160 else 0, easing = TcEase),
+                    label = "homeSearchIcon"
+                )
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(TcCardNow)
-                        .pressScaleClick(onClick = onSearch).padding(horizontal = 18.dp),
+                    Modifier.fillMaxWidth().height(52.dp)
+                        .graphicsLayer { scaleX = searchScale; scaleY = searchScale }
+                        .clip(CircleShape).background(TcCardNow)
+                        .clickable(
+                            interactionSource = searchInteraction,
+                            indication = null, onClick = onSearch
+                        ).padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Default.Search, null, tint = TcInkNow,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(21.dp).graphicsLayer {
+                            translationX = searchIconShift * 3.dp.toPx()
+                        }
                     )
                     Spacer(Modifier.width(10.dp))
                     Text("Search files, photos, people", color = TcMutedNow, fontSize = 15.sp)
+                }
                 }
                 Spacer(Modifier.height(16.dp))
                 // Dark connected / not-connected card, as in the HTML
@@ -441,9 +497,26 @@ fun CloudFoldersScreen(
                 var homeRefreshTurns by remember { mutableIntStateOf(0) }
                 val homeRefreshRotation by animateFloatAsState(
                     homeRefreshTurns * 360f,
-                    tween(800, easing = androidx.compose.animation.core.LinearEasing),
+                    tween(
+                        if (animationsEnabled) 800 else 0,
+                        easing = androidx.compose.animation.core.LinearEasing
+                    ),
                     label = "homeRefreshSpin"
                 )
+                // Counts tick smoothly to the real value on refresh
+                // (450ms TcEase); no tick from zero on first entry,
+                // instant when reduced motion is on.
+                val shownCloudFileCount by animateIntAsState(
+                    cloudFileCount,
+                    tween(if (animationsEnabled) 450 else 0, easing = TcEase),
+                    label = "homeFileCount"
+                )
+                val shownFolderCount by animateIntAsState(
+                    folders.count { it.parentId == null },
+                    tween(if (animationsEnabled) 450 else 0, easing = TcEase),
+                    label = "homeFolderCount"
+                )
+                HomeRise("homeCloudCard", 2) {
                 Column(
                     Modifier.fillMaxWidth()
                         // HTML .darkcard final cascade: --dark-glass
@@ -478,7 +551,12 @@ fun CloudFoldersScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
-                                    Modifier.size(9.dp).clip(CircleShape)
+                                    Modifier.size(9.dp)
+                                        .graphicsLayer {
+                                            scaleX = connectedPulse
+                                            scaleY = connectedPulse
+                                        }
+                                        .clip(CircleShape)
                                         .background(
                                             if (telegramConnected) TcGreen
                                             else Color(0xFF8494A7)
@@ -502,7 +580,7 @@ fun CloudFoldersScreen(
                                 // " files" 15 #a7b4c4, folders 15 below.
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
-                                        "$cloudFileCount",
+                                        "$shownCloudFileCount",
                                         color = Color.White, fontSize = 16.5.sp,
                                         fontWeight = FontWeight.Bold, lineHeight = 21.sp
                                     )
@@ -514,7 +592,7 @@ fun CloudFoldersScreen(
                                     )
                                 }
                                 Text(
-                                    "${folders.count { it.parentId == null }} folders",
+                                    "$shownFolderCount folders",
                                     color = Color(0xFFA7B4C4), fontSize = 15.sp,
                                     lineHeight = 20.sp
                                 )
@@ -632,6 +710,7 @@ fun CloudFoldersScreen(
                             }
                         }
                     }
+                }
                 }
             }
         } else {
@@ -1003,6 +1082,8 @@ fun CloudFoldersScreen(
                 val homeFolderStats = rememberFolderStats(
                     visible.map { it.id }, enabled = telegramConnected
                 )
+                HomeRise("homeFolders", 3) {
+                Column {
                 Row(
                     // HTML .seclabel: margin 20 2 10, baseline, gap 8.
                     Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp, start = 2.dp)
@@ -1042,8 +1123,12 @@ fun CloudFoldersScreen(
                             .padding(bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
-                        visible.forEach { folder ->
+                        visible.forEachIndexed { index, folder ->
                             val stats = homeFolderStats[folder.id]
+                            // Card entrance stagger after the section
+                            // rise; keyed by folder id so starring or
+                            // reordering never replays it.
+                            HomeRise("homeFolder-${folder.id}", 3 + index) {
                             FolderCard(
                                 folder = folder,
                                 childCount = folders.count { it.parentId == folder.id },
@@ -1064,8 +1149,11 @@ fun CloudFoldersScreen(
                                 onMove = { moving = folder },
                                 onDelete = { deleting = folder }
                             )
+                            }
                         }
                     }
+                }
+                }
                 }
             }
         }
@@ -1073,6 +1161,7 @@ fun CloudFoldersScreen(
         if (currentFolder == null) {
             item {
                 Spacer(Modifier.height(16.dp))
+                HomeRise("homeVault", 4) {
                 // Private Vault card
                 WhiteCard(Modifier.fillMaxWidth(), onClick = { openVault() }, radius = 27.dp) {
                     Row(
@@ -1102,6 +1191,9 @@ fun CloudFoldersScreen(
                         ) { Icon(Icons.Default.ArrowForward, null, tint = TcInkNow, modifier = Modifier.size(19.dp)) }
                     }
                 }
+                }
+                HomeRise("homeLibrary", 5) {
+                Column {
                 HomeSectionLabel("Library")
                 WhiteCard(Modifier.fillMaxWidth()) {
                     Column {
@@ -1127,6 +1219,10 @@ fun CloudFoldersScreen(
                         }
                     }
                 }
+                }
+                }
+                HomeRise("homeDevice", 6) {
+                Column {
                 HomeSectionLabel("On this device")
                 DeviceCountChips(rootUri = rootUri, onChooseFolder = onChooseLocalFolder)
                 Spacer(Modifier.height(16.dp))
@@ -1144,8 +1240,14 @@ fun CloudFoldersScreen(
                         color = TcInkNow
                     )
                 }
+                }
+                }
+                HomeRise("homeAutoSync", 6) {
+                Column {
                 HomeSectionLabel("Image auto-sync", "extra")
                 AutoSyncCard(telegramConnected = telegramConnected, onConnectTelegram = onConnectTelegram)
+                }
+                }
             }
         }
     }
@@ -1332,6 +1434,44 @@ else
     }
 }
 
+/**
+ * Home entrance motion (HTML rise: 450ms, TcEase, staggered delays).
+ * Fade + 12dp rise only: same structure, order and layout, no extra
+ * assets or dependencies, so APK size impact is a few KB of code at
+ * most. rememberSaveable keeps a section from replaying its entrance
+ * every time the LazyColumn recycles it on scroll. Reduced motion
+ * (LocalTcAnimationsEnabled off) renders the final state instantly.
+ */
+@Composable
+private fun HomeRise(
+    key: String,
+    step: Int,
+    content: @Composable () -> Unit
+) {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var shown by rememberSaveable(key) { mutableStateOf(!animationsEnabled) }
+    LaunchedEffect(key) {
+        if (animationsEnabled && !shown) {
+            delay((step.coerceIn(0, 6) * 70).toLong())
+            shown = true
+        }
+    }
+    val progress by animateFloatAsState(
+        if (shown) 1f else 0f,
+        tween(if (animationsEnabled) 450 else 0, easing = TcEase),
+        label = "homeRise"
+    )
+    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        12.dp.toPx()
+    }
+    Box(Modifier.graphicsLayer {
+        alpha = progress
+        translationY = (1f - progress) * risePx
+    }) {
+        content()
+    }
+}
+
 /** HTML home section label: 18px extra-bold, optional faint right text. */
 @Composable
 private fun HomeSectionLabel(text: String, right: String? = null) {
@@ -1380,7 +1520,8 @@ private fun DeviceCountChips(rootUri: Uri?, onChooseFolder: () -> Unit) {
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            kinds.forEach { kind ->
+            kinds.forEachIndexed { index, kind ->
+                HomeRise("homeChip-${kind.label}", index) {
                 Row(
                     Modifier.clip(CircleShape).background(TcCardNow)
                         .padding(horizontal = 15.dp, vertical = 9.dp),
@@ -1394,6 +1535,7 @@ private fun DeviceCountChips(rootUri: Uri?, onChooseFolder: () -> Unit) {
                         counts?.get(kind)?.toString() ?: "-",
                         fontSize = 13.sp, color = TcMutedNow, fontWeight = FontWeight.SemiBold
                     )
+                }
                 }
             }
         }

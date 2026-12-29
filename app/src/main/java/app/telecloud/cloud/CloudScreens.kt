@@ -1028,8 +1028,13 @@ is StorageResult.Failure ->
                     TextButton(onClick = {
                         autoSyncSheet = false
                         if (telegramConnected) {
-                            ensureAutoSyncRunning(context)
-                            TcToaster.show("Photo auto-sync started")
+                            // Sync now forces one run, ignoring the
+                            // Wi-Fi/charging option (ensureAutoSyncRunning
+                            // is unforced and Wi-Fi-only blocked it).
+                            val store3 = AutoSyncStore(context)
+                            if (store3.paused) store3.paused = false
+                            AutoSyncScheduler.syncNow(context, force = true)
+                            TcToaster.show("Sync started. This run ignores the backup option once.")
                         } else {
                             TcToaster.show("Connect Telegram first")
                         }
@@ -1042,10 +1047,11 @@ is StorageResult.Failure ->
                     }
                     TextButton(onClick = {
                         val store2 = AutoSyncStore(context)
-                        store2.enabled = !(row?.enabled ?: store2.enabled)
+                        val turnOn = !(row?.enabled ?: store2.enabled)
+                        setAutoBackupEnabled(context, turnOn)
                         autoSyncSheet = false
                         reload++
-                        TcToaster.show(if (store2.enabled) "Photo auto-sync on"
+                        TcToaster.show(if (turnOn) "Photo auto-sync on"
 else "Photo auto-sync off")
                     }) {
                         Text(
@@ -1078,11 +1084,20 @@ private fun photoAutoSyncLabel(
 ): String = when {
     !telegramConnected -> "Connect Telegram to sync"
     row == null -> "Syncing\u2026"
+    // Exact waiting reason wins over counts: flood pause until a
+    // time, waiting Wi-Fi/charging, permission, All Backup setting
+    // up — never a misleading "up to date" while files are pending.
+    row.waitingReason != null -> {
+        val pending = (row.pendingPhotos ?: 0) + (row.pendingVideos ?: 0)
+        if (pending > 0) "$pending pending · ${row.waitingReason}"
+        else row.waitingReason
+    }
     !row.enabled -> "${row.photosBackedUp} photos · auto-sync off"
     row.pendingPhotos == null -> "${row.photosBackedUp} photos backed up"
-    row.pendingPhotos > 0 ->
-        "${row.photosBackedUp} photos · ${row.pendingPhotos} waiting"
-    else -> "${row.photosBackedUp} photos · up to date"
+    (row.pendingPhotos ?: 0) + (row.pendingVideos ?: 0) > 0 ->
+        "${row.photosBackedUp} photos · ${row.videosBackedUp} videos backed up · " +
+            "${(row.pendingPhotos ?: 0) + (row.pendingVideos ?: 0)} waiting"
+    else -> "${row.photosBackedUp} photos · ${row.videosBackedUp} videos · up to date"
 }
 
 @Composable
