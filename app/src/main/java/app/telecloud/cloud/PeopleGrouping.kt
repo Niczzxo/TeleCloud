@@ -787,14 +787,18 @@ suspend fun indexPeoplePhotos(
     val found = keptFaces.toMutableList()
     onProgress(0, toScan.size)
     if (toScan.isNotEmpty()) {
-        val detector = FaceDetection.getClient(
-            FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
-                .setMinFaceSize(0.07f)
-                .build()
-        )
+        val detector = try {
+            FaceDetection.getClient(
+                FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                    .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                    .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+                    .setMinFaceSize(0.07f)
+                    .build()
+            )
+        } catch (e: Exception) {
+            TcLog.w("face_client", e); return previous
+        }
         try {
             var done = 0
             for (photo in toScan) {

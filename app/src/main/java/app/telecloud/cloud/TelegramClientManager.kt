@@ -216,7 +216,13 @@ class TelegramClientManager(
     fun initialize(apiIdText: String, apiHash: String) {
         val apiId = apiIdText.toIntOrNull() ?: return
         if (apiId <= 0 || !apiHash.matches(Regex("^[a-fA-F0-9]{32}$")) || client != null) return
-        client = createTelegramClient(apiId, apiHash)
+        try {
+            client = createTelegramClient(apiId, apiHash)
+        } catch (error: Throwable) {
+            TcLog.w("telegram_init", error)
+            publish(TelegramAuthUiState(TelegramAuthUiState.Stage.ERROR,
+                "Telegram could not start on this phone. Please reopen the app."))
+        }
     }
 
     fun startLogin(apiIdText: String, apiHash: String, phoneNumber: String) {

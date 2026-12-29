@@ -226,8 +226,15 @@ fun QrToolsSheet(visible: Boolean, onDismiss: () -> Unit) {
         ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             galleryResult = try {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+                }
+                var sample = 1
+                while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
                 val bitmap = context.contentResolver.openInputStream(uri)?.use {
-                    android.graphics.BitmapFactory.decodeStream(it)
+                    android.graphics.BitmapFactory.decodeStream(it, null,
+                        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
                 } ?: error("image")
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
