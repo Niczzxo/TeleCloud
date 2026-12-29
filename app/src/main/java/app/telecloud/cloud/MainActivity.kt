@@ -928,26 +928,13 @@ private fun TeleCloudApp() {
             showResponsibility = true
         }
         if (telegramConnected) {
-            // Create/verify the 6 separate category groups, topics inside
-            // each, and the TeleCloud tab, with visible progress.
-            TelegramStorage.get(context).ensureStorage(
-                onProgress = { progress ->
-                    telegramAuthState.value = telegramAuthState.value.copy(
-                        message = SetupErrorText.short(progress.message)
-                    )
-                }
-            ) { ensured ->
-                telegramAuthState.value = telegramAuthState.value.copy(
-                    message = when (ensured) {
-                        is StorageResult.Success ->
-                            "TeleCloud groups and topics are ready." +
-                                if (ensured.value.chatFolderWarning.isNotBlank())
-                                    " Tab: ${ensured.value.chatFolderWarning}" else ""
-                        is StorageResult.Failure ->
-                            SetupErrorText.short(ensured.message)
-                    }
-                )
-            }
+            // Create/verify/adopt the 6 separate category groups,
+            // topics inside each, and the TeleCloud tab. Setup
+            // status lives ONLY in the Cloud setup card: writing
+            // it into the global auth message leaked the setup
+            // failure onto unrelated screens (the red wall over a
+            // linked group), so nothing is published here.
+            TelegramStorage.get(context).ensureStorage { }
         }
     }
 
@@ -4827,7 +4814,6 @@ private fun SavedMessagesScreen(
     var detailLoading by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf("") }
     // Calm automatic-setup progress (never an error, never manual).
-    var detailSetupMessage by remember { mutableStateOf("") }
     var detailNextFrom by remember { mutableLongStateOf(0L) }
     var detailCanLoadMore by remember { mutableStateOf(false) }
     var detailGeneration by remember { mutableIntStateOf(0) }
@@ -4952,7 +4938,9 @@ private fun SavedMessagesScreen(
                         }
                         detailNextFrom = result.value.nextFromMessageId
                         detailCanLoadMore = result.value.canLoadMore
-                        detailError = ""
+                        // Exact error from a later history page;
+                        // loaded files stay shown with Retry.
+                        detailError = result.value.loadError
                     }
                     is StorageResult.Failure -> {
                         if (fromMessageId == 0L) detailFiles = emptyList()
@@ -4978,16 +4966,7 @@ private fun SavedMessagesScreen(
                 // The owner never runs setup by hand, and Retry or
                 // Refresh lands here too, so it can never loop on a
                 // dead "not set up" error.
-                detailSetupMessage =
-                    "Setting up your TeleCloud groups automatically. " +
-                        "Your existing groups and files will be reused."
-                storage.ensureStorage(
-                    onProgress = { progress ->
-                        if (detail?.roomKey == target.roomKey) {
-                            detailSetupMessage = progress.message
-                        }
-                    }
-                ) { ensured ->
+                storage.ensureStorage { ensured ->
                     refreshStructure()
                     if (detail?.roomKey != target.roomKey ||
                         detail?.kind != CloudDetailKind.GROUP
@@ -5008,7 +4987,6 @@ private fun SavedMessagesScreen(
                             .firstOrNull { it.name == target.roomKey }
                             ?.let { ready.roomChatIds[it] } ?: 0L
                     }
-                    detailSetupMessage = ""
                     if (chatId == 0L) {
                         detailLoading = false
                         detailError =
@@ -5034,7 +5012,6 @@ private fun SavedMessagesScreen(
         detail = target
         detailFiles = emptyList()
         detailError = ""
-        detailSetupMessage = ""
         detailCanLoadMore = false
         loadDetail(target, 0L)
     }
@@ -5074,16 +5051,7 @@ private fun SavedMessagesScreen(
             detailFiles = emptyList()
             detailError = ""
             detailLoading = true
-            detailSetupMessage =
-                "Setting up your TeleCloud groups automatically. " +
-                    "Your existing groups and files will be reused."
-            storage.ensureStorage(
-                onProgress = { progress ->
-                    if (detail?.roomKey == roomKey) {
-                        detailSetupMessage = progress.message
-                    }
-                }
-            ) { ensured ->
+            storage.ensureStorage { ensured ->
                 refreshStructure()
                 // Backed out (or opened something else) while setup
                 // ran: never reopen this group over the user.
@@ -5098,8 +5066,7 @@ private fun SavedMessagesScreen(
                 }
                 val target = targetFrom(ready)
                 detail = target
-                detailSetupMessage = ""
-                if (target.chatId == 0L) {
+                        if (target.chatId == 0L) {
                     // Real Telegram/network failure only, exact reason.
                     // Retry re-runs automatic setup (see loadDetail).
                     detailLoading = false
@@ -5251,15 +5218,9 @@ private fun SavedMessagesScreen(
         localFolders.filter { it.parentId == detailFolder.id }
             .sortedBy { it.name.lowercase() }
     } else emptyList()
-    // Only real failures are shown; routine status text from the
-    // manager (loading, synced, Saved Messages opened) never renders
-    // over this screen.
-    val failureMessage = state.message.takeIf { message ->
-        message.contains("failed", true) ||
-            message.contains("could not", true) ||
-            message.contains("error", true) ||
-            message.contains("paused by Telegram", true)
-    }.orEmpty()
+    // No setup/status banner on this screen at all: storage
+    // setup status belongs only in the Cloud setup card, never
+    // over a linked chat, folder or files list.
 
     @Composable
     fun FileList(
@@ -5277,25 +5238,40 @@ private fun SavedMessagesScreen(
         val shown = if (sortBySize) {
             files.sortedByDescending { it.size }
         } else files
+        val dateFormat = remember {
+            SimpleDateFormat("d MMM yyyy", Locale.US)
+        }
+        fun sizeAndDate(file: TelegramCloudFile): String =
+            tcFormatSize(file.size) + if (file.dateEpochSeconds > 0) {
+                " · " + dateFormat.format(
+                    java.util.Date(file.dateEpochSeconds * 1000L)
+                )
+            } else ""
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = TcInkNow)
             Spacer(Modifier.height(12.dp))
         }
+        if (shown.isNotEmpty() && error.isNotBlank()) {
+            // A later history page failed: exact error + Retry,
+            // loaded files stay on screen below.
+            Text(
+                error, color = TcMutedNow, fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+            OutlinedButton(
+                onClick = onRetry, enabled = !loading, shape = CircleShape,
+                modifier = Modifier.padding(vertical = 8.dp)
+            ) { Text("Retry", color = TcInkNow) }
+        }
         when {
             shown.isEmpty() && loading -> {
-                if (detailSetupMessage.isNotBlank()) {
-                    Text(
-                        detailSetupMessage, color = TcMutedNow,
-                        fontSize = 13.sp, lineHeight = 18.sp,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                }
                 CloudSkeletonRows()
             }
             shown.isEmpty() && error.isNotBlank() -> {
+                // Telegram's exact error, never shortened away.
                 EmptyState(
                     Icons.Default.CloudOff, "Could not load files",
-                    SetupErrorText.short(error)
+                    error
                 )
                 // Bottom padding: Retry stays fully above the nav bar.
                 Box(
@@ -5308,7 +5284,20 @@ private fun SavedMessagesScreen(
                 }
             }
             shown.isEmpty() -> {
-                EmptyState(Icons.Default.Cloud, emptyTitle, emptySubtitle)
+                if (canLoadMore) {
+                    // History has not ended: never claim the chat
+                    // is empty while older messages are unchecked.
+                    EmptyState(
+                        Icons.Default.Cloud,
+                        "No files in the messages checked yet",
+                        "Older messages in this chat have not been " +
+                            "checked yet."
+                    )
+                } else {
+                    EmptyState(
+                        Icons.Default.Cloud, emptyTitle, emptySubtitle
+                    )
+                }
                 if (canLoadMore) {
                     Box(
                         Modifier.fillMaxWidth(), contentAlignment = Alignment.Center
@@ -5352,8 +5341,8 @@ private fun SavedMessagesScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                tcFormatSize(file.size), color = TcMutedNow,
-                                fontSize = 11.sp
+                                sizeAndDate(file), color = TcMutedNow,
+                                fontSize = 11.sp, maxLines = 1
                             )
                         }
                     }
@@ -5399,8 +5388,9 @@ private fun SavedMessagesScreen(
                                         maxLines = 1
                                     )
                                     Text(
-                                        tcFormatSize(file.size),
-                                        color = TcMutedNow, fontSize = 12.sp
+                                        sizeAndDate(file),
+                                        color = TcMutedNow, fontSize = 12.sp,
+                                        maxLines = 1
                                     )
                                     if (file.progress in 1..99) {
                                         Spacer(Modifier.height(5.dp))
@@ -5864,15 +5854,6 @@ private fun SavedMessagesScreen(
                 PillChip(detail!!.title, true) {}
             }
         }
-        if (failureMessage.isNotBlank()) {
-            // One short calm line, never a red error wall.
-            Spacer(Modifier.height(12.dp))
-            Text(
-                SetupErrorText.short(failureMessage),
-                color = TcMutedNow, fontSize = 13.sp, maxLines = 2
-            )
-        }
-
         if (detail == null) {
             // TeleCloud groups: exactly the 6 category groups.
             MainSectionLabel(
@@ -6056,7 +6037,7 @@ private fun SavedMessagesScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "Groups and channels you created in Telegram " +
+                            "Your Telegram groups and channels " +
                                 "appear here, separate from TeleCloud.",
                             color = TcMutedNow, fontSize = 13.sp, lineHeight = 19.sp
                         )

@@ -1553,9 +1553,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                             AutoSyncScheduler.syncNow(context, force = true)
                         }
                     } else {
-                        setupMessage = result.message +
-                            " Tap Set up storage to retry. " +
-                            "Pending files are kept and backup stays on."
+                        setupMessage = SetupErrorText.short(result.message)
                     }
                 }
             }
@@ -1785,7 +1783,10 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
             }
             if (setupMessage.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(setupMessage, color = TcMutedNow, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(
+                    setupMessage, color = TcMutedNow, fontSize = 13.sp,
+                    lineHeight = 18.sp, maxLines = 2
+                )
             }
 
             Spacer(Modifier.height(14.dp))

@@ -511,15 +511,46 @@ class ForumGroupCreator(
         title: String,
         callback: (Outcome) -> Unit
     ) {
-        send(
-            TdApi.GetChatHistory(chat.id, 0L, 0, 100, false)
-        ) { result, _ ->
-            val messages = (result as? TdApi.Messages)?.messages?.toList()
-            val provenEmpty = messages != null && messages.size < 100 &&
-                messages.all {
-                    it.content.javaClass.simpleName in
-                        TELEGRAM_SERVICE_MESSAGE_TYPES
+        // Page the WHOLE history before calling it empty: a short
+        // first page is not proof (older files may still exist on
+        // the server), and deleting on that guess would lose data.
+        fun checkHistory(fromMessageId: Long, pagesLeft: Int) {
+            send(
+                TdApi.GetChatHistory(chat.id, fromMessageId, 0, 100, false)
+            ) { result, _ ->
+                val messages =
+                    (result as? TdApi.Messages)?.messages?.toList()
+                val oldest = messages?.minOfOrNull { it.id } ?: 0L
+                val decision = HistoryPaging.decide(
+                    messages?.size ?: 0, oldest, fromMessageId
+                )
+                val pageIsServiceOnly = messages != null &&
+                    messages.all {
+                        it.content.javaClass.simpleName in
+                            TELEGRAM_SERVICE_MESSAGE_TYPES
+                    }
+                when {
+                    pageIsServiceOnly && !decision.historyEnded &&
+                        pagesLeft > 0 ->
+                        checkHistory(decision.nextFromMessageId, pagesLeft - 1)
+                    else -> finishChannelStop(
+                        chat, title,
+                        provenEmpty = pageIsServiceOnly &&
+                            decision.historyEnded,
+                        callback
+                    )
                 }
+            }
+        }
+        checkHistory(0L, 100)
+    }
+
+    private fun finishChannelStop(
+        chat: TdApi.Chat,
+        title: String,
+        provenEmpty: Boolean,
+        callback: (Outcome) -> Unit
+    ) {
             if (!provenEmpty) {
                 callback(
                     Outcome(
@@ -561,7 +592,6 @@ class ForumGroupCreator(
                     }
                 }
             }
-        }
     }
 }
 
@@ -641,6 +671,29 @@ object TelegramFloodWait {
 
     fun calmMessageForRemaining(roomTitle: String?, remainingMs: Long): String =
         calmMessage(roomTitle, (remainingMs + 999L) / 1000L)
+
+    /**
+     * The one calm line for a group-logo flood wait, e.g. retry
+     * after 759 -> "Group logo paused by Telegram. Retrying in
+     * about 13 min." Logo is cosmetic: this pause is tracked
+     * separately and never blocks groups, backup or the tab.
+     */
+    fun logoCalmMessage(waitSeconds: Long?): String {
+        val seconds = waitSeconds?.takeIf { it > 0 }
+        return when {
+            seconds == null ->
+                "Group logo paused by Telegram. Retrying automatically."
+            seconds < 90L ->
+                "Group logo paused by Telegram. " +
+                    "Retrying in about a minute."
+            else ->
+                "Group logo paused by Telegram. Retrying in about " +
+                    "${(seconds + 59L) / 60L} min."
+        }
+    }
+
+    fun logoCalmMessageForRemaining(remainingMs: Long): String =
+        logoCalmMessage((remainingMs + 999L) / 1000L)
 }
 
 /**
@@ -754,7 +807,12 @@ object SetupErrorText {
     fun short(message: String): String {
         if (TelegramFloodWait.isFlood(message)) {
             // One calm line, never the raw flood wall repeated per
-            // room/phase. The room named in the message wins.
+            // room/phase. A logo flood names the logo, not a room.
+            if (message.contains("logo", ignoreCase = true)) {
+                return TelegramFloodWait.logoCalmMessage(
+                    TelegramFloodWait.retryAfterSeconds(message)
+                )
+            }
             val room = roomTitle.find(message)?.groupValues?.get(1)
             return TelegramFloodWait.calmMessage(
                 room, TelegramFloodWait.retryAfterSeconds(message)
@@ -771,6 +829,229 @@ object SetupErrorText {
         }
         return text
     }
+}
+
+/**
+ * Adoption decision logic for a reinstall / relogin, where every
+ * local preference is gone and Telegram itself is the only record.
+ * Pure Kotlin (no TDLib types) so the exact rules are unit-tested:
+ * a room is adopted only on exact title + TeleCloud description
+ * marker + signed-in user as creator + forum group (a proven
+ * basic / non-forum group is resumed and upgraded, a proven
+ * channel is a migration source, anything else is left alone),
+ * a topic only on exact name inside an adopted group, and the
+ * TeleCloud tab by exact name plus the group ids inside it.
+ * A new group/topic/tab is created only when the search that
+ * could have found the existing one provably completed.
+ */
+object TeleCloudAdoption {
+    /** Description markers TeleCloud writes on its own groups. */
+    val DESCRIPTION_MARKERS = listOf(
+        "Private TeleCloud storage room",
+        "Private file storage created by TeleCloud",
+        "TeleCloud storage room",
+        "created by TeleCloud"
+    )
+
+    fun hasDescriptionMarker(description: String?): Boolean =
+        description != null && DESCRIPTION_MARKERS.any {
+            description.contains(it)
+        }
+
+    enum class RoomVerdict {
+        /** Exact title + marker + creator + forum group: reuse. */
+        ADOPT_FORUM_GROUP,
+        /** Proven ours but basic / forum still off: resume it. */
+        RESUME_AND_UPGRADE,
+        /** Proven ours but a channel: migrate files, never use. */
+        MIGRATE_CHANNEL,
+        /** Not proven ours: never adopt, migrate or delete. */
+        LEAVE_ALONE
+    }
+
+    fun roomVerdict(
+        exactTitle: Boolean,
+        hasMarker: Boolean,
+        creatorIsSelf: Boolean,
+        isChannel: Boolean,
+        isForum: Boolean,
+        isBasicGroup: Boolean
+    ): RoomVerdict = when {
+        !exactTitle || !hasMarker || !creatorIsSelf ->
+            RoomVerdict.LEAVE_ALONE
+        isChannel -> RoomVerdict.MIGRATE_CHANNEL
+        isBasicGroup || !isForum -> RoomVerdict.RESUME_AND_UPGRADE
+        else -> RoomVerdict.ADOPT_FORUM_GROUP
+    }
+
+    /**
+     * Chat-index completeness: "no existing TeleCloud group" is a
+     * checked fact only when the main AND archived lists were both
+     * loaded to the end (LoadChats 404) and the read-back was not
+     * truncated by its limit. Folder-list and server-search hits
+     * add candidates but never prove absence on their own.
+     */
+    fun chatIndexComplete(
+        mainFullyLoaded: Boolean,
+        archiveFullyLoaded: Boolean,
+        readTruncated: Boolean
+    ): Boolean = mainFullyLoaded && archiveFullyLoaded && !readTruncated
+
+    /** Create a room only when adoption provably found nothing. */
+    fun shouldCreateRoom(
+        provenCandidates: Int,
+        proofUnknown: Int,
+        indexComplete: Boolean
+    ): Boolean =
+        provenCandidates == 0 && proofUnknown == 0 && indexComplete
+
+    data class TopicCandidate(
+        val topicId: Int,
+        val name: String,
+        val isGeneral: Boolean,
+        val isClosed: Boolean,
+        val creatorIsSelf: Boolean,
+        val lastMessageIsFile: Boolean,
+        val lastMessageDate: Int
+    )
+
+    /**
+     * Default-topic adoption by exact name. A folder topic (known
+     * mapping) is never adopted as the default; among same-name
+     * duplicates the one holding files wins, then the newest.
+     */
+    fun chooseDefaultTopic(
+        topics: List<TopicCandidate>,
+        exactName: String,
+        folderTopicIds: Set<Int>,
+        mappedTopicId: Int
+    ): TopicCandidate? = topics
+        .filter {
+            !it.isGeneral && it.name == exactName &&
+                it.topicId !in folderTopicIds
+        }
+        .maxWithOrNull(
+            compareBy<TopicCandidate> { if (it.lastMessageIsFile) 1 else 0 }
+                .thenBy { if (it.topicId == mappedTopicId) 1 else 0 }
+                .thenBy { it.lastMessageDate }
+        )
+
+    /**
+     * Folder-topic rediscovery after a reinstall: only on a fresh
+     * install signature (no local folders and no topic mappings,
+     * so a folder the user deleted on this device is never
+     * resurrected), only topics the signed-in user created, never
+     * the general/default/legacy topics, never a closed topic.
+     */
+    fun shouldRediscoverFolderTopics(
+        localFolderCount: Int,
+        folderMappingCount: Int
+    ): Boolean = localFolderCount == 0 && folderMappingCount == 0
+
+    fun isRediscoverableFolderTopic(
+        topic: TopicCandidate,
+        defaultTopicId: Int,
+        defaultTopicName: String,
+        legacyTopicNames: Set<String>
+    ): Boolean =
+        !topic.isGeneral && !topic.isClosed && topic.creatorIsSelf &&
+            topic.topicId != defaultTopicId &&
+            topic.name != defaultTopicName &&
+            topic.name !in legacyTopicNames &&
+            topic.name.isNotBlank()
+
+    /** Deterministic folder id, so rediscovery never duplicates. */
+    fun rediscoveredFolderId(chatId: Long, topicId: Int): String =
+        "tg-topic-$chatId-$topicId"
+
+    data class TabCandidate(
+        val folderId: Int,
+        val name: String,
+        val includedChatIds: Set<Long>,
+        val isPersisted: Boolean
+    )
+
+    /**
+     * TeleCloud tab adoption by exact name + the ids inside it:
+     * the exact-name tab holding the most of the 6 group ids (or
+     * stale migration ids) wins; a persisted id holding group ids
+     * wins even if the user renamed the tab; a single exact-name
+     * tab with no overlap is still adopted (its groups may have
+     * been recreated) instead of creating a second TeleCloud tab.
+     * Null means no candidate qualifies and one may be created,
+     * but only after the folder list is known (see caller).
+     */
+    fun chooseTab(
+        candidates: List<TabCandidate>,
+        roomChatIds: Set<Long>,
+        staleChatIds: Set<Long>
+    ): TabCandidate? {
+        val scored = candidates.map { candidate ->
+            val roomOverlap =
+                candidate.includedChatIds.count { it in roomChatIds }
+            val staleOverlap =
+                candidate.includedChatIds.count { it in staleChatIds }
+            Triple(candidate, roomOverlap, staleOverlap)
+        }
+        val qualifying = scored.filter { (candidate, roomOverlap, _) ->
+            candidate.name == TelegramStorage.CHAT_FOLDER_NAME ||
+                (candidate.isPersisted && roomOverlap > 0)
+        }
+        if (qualifying.isEmpty()) return null
+        return qualifying.maxWithOrNull(
+            compareBy<Triple<TabCandidate, Int, Int>> { it.second }
+                .thenBy { it.third }
+                .thenBy { if (it.first.isPersisted) 1 else 0 }
+                .thenBy { -it.first.folderId }
+        )?.first
+    }
+}
+
+/**
+ * History paging decisions. TDLib may return a short page (fewer
+ * than the requested 100) while older history still exists on
+ * the server, especially right after a reinstall when the local
+ * database is empty; a short page is therefore NEVER proof of
+ * the end. History ends only on an empty page or a page holding
+ * nothing older than the from-message. This is the root fix for
+ * linked chats/groups opening as "Files 0" while data exists.
+ */
+object HistoryPaging {
+    data class Decision(
+        val canLoadMore: Boolean,
+        val nextFromMessageId: Long,
+        val historyEnded: Boolean
+    )
+
+    fun decide(
+        rawCount: Int,
+        oldestMessageId: Long,
+        fromMessageId: Long
+    ): Decision = when {
+        rawCount <= 0 || oldestMessageId == 0L ->
+            Decision(false, 0L, historyEnded = true)
+        // Page holds only the from-message itself: nothing older.
+        fromMessageId != 0L && oldestMessageId == fromMessageId ->
+            Decision(false, 0L, historyEnded = true)
+        else -> Decision(true, oldestMessageId, historyEnded = false)
+    }
+
+    /**
+     * Whether one file-listing call should fetch another history
+     * page by itself: until the file page is full or history
+     * really ended, bounded by a safety cap. Hitting the cap with
+     * files still unfound reports canLoadMore, never a false
+     * "no files here".
+     */
+    fun shouldFetchAnotherPage(
+        collectedFiles: Int,
+        pageLimit: Int,
+        pagesScanned: Int,
+        maxPages: Int,
+        decision: Decision
+    ): Boolean =
+        collectedFiles < pageLimit && !decision.historyEnded &&
+            pagesScanned < maxPages
 }
 
 sealed class StorageResult<out T> {
@@ -1143,7 +1424,13 @@ data class StorageFilePage(
     val files: List<TelegramCloudFile>,
     /** Pass back as fromMessageId for the next (older) page; 0 = no more. */
     val nextFromMessageId: Long,
-    val canLoadMore: Boolean
+    val canLoadMore: Boolean,
+    /**
+     * Telegram's exact error when a later history page failed but
+     * earlier files were already loaded. Shown with Retry; the
+     * loaded files stay on screen instead of a false empty list.
+     */
+    val loadError: String = ""
 )
 
 /** Real per-folder totals from Telegram history. [complete] is false
@@ -1191,7 +1478,11 @@ class TelegramStorage(
 
     // Chat folders seen via UpdateChatFolders, for adopting an existing
     // "TeleCloud" tab after a reinstall (when no id is persisted yet).
-    @Volatile private var knownChatFolders: List<TdApi.ChatFolderInfo> = emptyList()
+    // Seeded from the manager's cache: the update can arrive before
+    // this storage object exists. Null = not reported yet, which is
+    // not the same as "the account has no tabs".
+    @Volatile private var knownChatFolders: List<TdApi.ChatFolderInfo>? =
+        manager.knownChatFolderInfos
 
     // Source temp files to delete only once TDLib finished uploading them,
     // keyed by absolute local path (same rule as TelegramClientManager).
@@ -1404,6 +1695,50 @@ class TelegramStorage(
         }
     }
 
+    // ---------- group-logo flood pause (separate, cosmetic) ----------
+
+    /**
+     * Logo uploads have their OWN flood deadline. A logo flood
+     * wait (screenshot: retry after 759) must never pause group
+     * creation/adoption, backup or the TeleCloud tab, so it is
+     * never recorded in setup_next_retry_at_ms; only the next
+     * logo attempt waits, and it retries itself at the deadline.
+     */
+    fun logoNextRetryAtMs(): Long =
+        prefs.getLong("logo_next_retry_at_ms", 0L)
+
+    fun logoFloodRemainingMs(
+        nowMs: Long = System.currentTimeMillis()
+    ): Long = TelegramFloodWait.remainingMs(nowMs, logoNextRetryAtMs())
+
+    fun isLogoFloodPaused(
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = TelegramFloodWait.isPaused(nowMs, logoNextRetryAtMs())
+
+    /** Records a logo flood wait; returns the calm one-line status. */
+    private fun recordLogoFloodWait(message: String?): String {
+        val now = System.currentTimeMillis()
+        val existing = logoNextRetryAtMs()
+        if (TelegramFloodWait.isFlood(message)) {
+            val next = TelegramFloodWait.nextRetryAtMs(now, message)
+            if (next > existing) {
+                prefs.edit().putLong("logo_next_retry_at_ms", next).commit()
+            }
+        }
+        scheduleSetupRetry(
+            logoNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+        )
+        return TelegramFloodWait.logoCalmMessageForRemaining(
+            logoFloodRemainingMs()
+        )
+    }
+
+    private fun clearLogoFloodPause() {
+        if (logoNextRetryAtMs() != 0L) {
+            prefs.edit().remove("logo_next_retry_at_ms").commit()
+        }
+    }
+
     /** Calm one-line status for the current flood pause. */
     private fun floodCalmMessage(layout: StorageLayout): String {
         val missingTitle = StorageCategory.entries
@@ -1478,7 +1813,8 @@ class TelegramStorage(
         "logo_done_chat_ids", "migration_status",
         "verified_group_chat_ids", "pending_channel_migrations",
         "room_origins", "folder_topics", "migration_copied_message_ids",
-        "half_finished_room_chat_ids", "setup_next_retry_at_ms"
+        "half_finished_room_chat_ids", "setup_next_retry_at_ms",
+        "logo_next_retry_at_ms"
     )
 
     /**
@@ -1640,9 +1976,15 @@ class TelegramStorage(
         if (!manager.isAuthorized) "Telegram is not connected. Sign in first."
         else "Telegram client is not ready yet. Try again in a moment."
 
-    /** Sends one function; Failure carries Telegram's own error message. */
+    /**
+     * Sends one function; Failure carries Telegram's own error
+     * message. [recordSetupFlood] is false only for the cosmetic
+     * group-logo upload, whose flood wait is tracked separately
+     * and must not pause groups, backup or the tab.
+     */
     private fun send(
         function: TdApi.Function<*>,
+        recordSetupFlood: Boolean = true,
         handler: (TdApi.Object?, String?) -> Unit
     ) {
         if (!manager.isAuthorized) { handler(null, notReadyMessage()); return }
@@ -1652,7 +1994,7 @@ class TelegramStorage(
                 // setup step hit it, so no retry (this run, the next
                 // ensureStorage call, or after a restart) mutates
                 // anything before Telegram's retry-after time.
-                recordFloodWait(result.message)
+                if (recordSetupFlood) recordFloodWait(result.message)
                 handler(null, result.message)
             } else handler(result, null)
         }
@@ -1819,15 +2161,14 @@ class TelegramStorage(
         // an already-complete layout is returned as-is.
         if (isFloodPaused()) {
             val pausedLayout = layout()
+            // The cosmetic group logo is not part of readiness:
+            // a logo flood wait never makes a ready layout fail.
             val fullyReady = pausedLayout.isSetUp &&
                 pausedLayout.hasDefaultTopics &&
                 pausedLayout.allGroupsVerified &&
                 pausedLayout.hasChatFolderTab &&
                 pausedLayout.chatFolderWarning.isBlank() &&
-                pausedLayout.pendingChannelMigrations.isEmpty() &&
-                pausedLayout.allRoomChatIds.all {
-                    it in pausedLayout.logoDoneChatIds
-                }
+                pausedLayout.pendingChannelMigrations.isEmpty()
             if (fullyReady) {
                 finishSetup(
                     StorageResult.Success(pausedLayout), onProgress, callback
@@ -1994,14 +2335,32 @@ class TelegramStorage(
         }
 
         // Phase 6: TeleCloud logo as every group's profile photo.
-        // A logo failure is collected and reported, but never blocks
-        // the tab step. Idempotent: recorded groups are skipped.
+        // The logo is cosmetic: a logo failure (flood wait above
+        // all) is kept only as the one calm logoStatus line for
+        // the Cloud setup card. It never enters [failures], never
+        // fails setup, and never blocks groups, backup or the tab
+        // step, which always runs next. A logo flood wait stops
+        // the remaining logo attempts this run (each would flood
+        // again) and retries itself at the logo deadline.
+        // Idempotent: recorded groups are skipped.
+        var logoFailed = false
         lateinit var logoStep: (Int) -> Unit
         logoStep = { index ->
             if (isFloodPaused()) {
                 finishFloodPaused()
+            } else if (isLogoFloodPaused()) {
+                logoStatus = TelegramFloodWait
+                    .logoCalmMessageForRemaining(logoFloodRemainingMs())
+                scheduleSetupRetry(
+                    logoNextRetryAtMs() + TelegramFloodWait.BUFFER_MS
+                )
+                completedSteps += work.size - index
+                persistLayout(snapshot())
+                progress(logoStatus, warning = true)
+                tabPhase()
             } else if (index >= work.size) {
-                if (failures.none { it.startsWith("Group logo") }) {
+                if (!logoFailed) {
+                    clearLogoFloodPause()
                     logoStatus = "Group logo: TeleCloud logo is set on all 6 groups."
                 }
                 persistLayout(snapshot())
@@ -2046,15 +2405,25 @@ class TelegramStorage(
                                     mainHandler.postDelayed({ logoStep(index + 1) }, 300L)
                                 }
                                 is StorageResult.Failure -> {
-                                    val message = "Group logo failed for $title: " +
+                                    // Calm one line, setup card only;
+                                    // groups/backup/tab continue.
+                                    logoFailed = true
+                                    logoStatus = SetupErrorText.short(
                                         result.message
-                                    logoStatus = message +
-                                        " TeleCloud will retry automatically."
-                                    failures.add(message)
+                                    )
                                     completedSteps++
                                     persistLayout(snapshot())
-                                    progress(message, warning = true)
-                                    logoStep(index + 1)
+                                    progress(logoStatus, warning = true)
+                                    if (isLogoFloodPaused()) {
+                                        // Skip the remaining logos
+                                        // this run; tab still runs.
+                                        completedSteps +=
+                                            work.size - index - 1
+                                        persistLayout(snapshot())
+                                        tabPhase()
+                                    } else {
+                                        logoStep(index + 1)
+                                    }
                                 }
                             }
                         }
@@ -2135,6 +2504,144 @@ class TelegramStorage(
             }
         }
 
+        // Phase 3b: folder-topic rediscovery after a reinstall.
+        // Local folders and topic mappings are gone, but the
+        // folder topics still exist inside the adopted groups;
+        // without this the folders (and their files) look deleted
+        // and everything appears new. Only on the fresh-install
+        // signature (no local folders, no mappings) so a folder
+        // deleted on this device is never resurrected, and only
+        // topics the signed-in user created. Folder colour,
+        // star and parent are local-only and honestly reset.
+        fun rediscoverFolderTopicsPhase() {
+            if (isFloodPaused()) { finishFloodPaused(); return }
+            val store = try {
+                CloudFolderStore(appContext)
+            } catch (_: Exception) { null }
+            val localFolders = try {
+                store?.load().orEmpty()
+            } catch (_: Exception) { emptyList() }
+            if (store == null || !TeleCloudAdoption
+                    .shouldRediscoverFolderTopics(
+                        localFolders.size, folderMappings().size
+                    )
+            ) {
+                cleanupPhase()
+                return
+            }
+            val categoryRooms = StorageCategory.entries.mapNotNull {
+                category ->
+                roomChatId(category).takeIf { it != 0L }
+                    ?.let { category to it }
+            }
+            if (categoryRooms.isEmpty()) {
+                cleanupPhase()
+                return
+            }
+            progress("Looking for your existing folder topics")
+            val rediscovered = mutableListOf<TeleCloudFolder>()
+            val rediscoveredMappings =
+                mutableListOf<FolderTopicMapping>()
+            var allRoomsListed = true
+            var roomIndex = 0
+            lateinit var nextRoom: () -> Unit
+            nextRoom = {
+                if (roomIndex >= categoryRooms.size) {
+                    // Persist only on a complete scan: a partial
+                    // save would end the fresh-install signature
+                    // and strand the remaining rooms' folders.
+                    if (allRoomsListed && rediscovered.isNotEmpty()) {
+                        rediscoveredMappings.forEach {
+                            persistFolderMapping(it)
+                        }
+                        try {
+                            store.save(rediscovered)
+                        } catch (_: Exception) { }
+                        progress(
+                            "Found ${rediscovered.size} existing " +
+                                "folder(s) in your TeleCloud groups"
+                        )
+                    }
+                    cleanupPhase()
+                } else {
+                    val (category, chatId) = categoryRooms[roomIndex++]
+                    val defaultName = StorageRouting
+                        .defaultSectorFor(category.name)
+                    val defaultId = sectorTopicIds[
+                        StorageRouting.sectorKey(category.name, defaultName)
+                    ] ?: 0
+                    val legacyNames = StorageRouting
+                        .LEGACY_EXTRA_TOPICS[category.name]
+                        .orEmpty().toSet()
+                    listForumTopics(chatId, "") { listed ->
+                        if (listed is StorageResult.Failure) {
+                            allRoomsListed = false
+                        }
+                        val topics = (listed as? StorageResult.Success)
+                            ?.value.orEmpty()
+                        topics.forEach { topic ->
+                            val candidate = TeleCloudAdoption
+                                .TopicCandidate(
+                                    topicId = topic.info.forumTopicId,
+                                    name = topic.info.name,
+                                    isGeneral = topic.info.isGeneral,
+                                    isClosed = topic.info.isClosed,
+                                    creatorIsSelf =
+                                        (topic.info.creatorId
+                                            as? TdApi.MessageSenderUser)
+                                            ?.userId ==
+                                            manager.currentUserIdOrZero &&
+                                            manager.currentUserIdOrZero != 0L,
+                                    lastMessageIsFile = false,
+                                    lastMessageDate =
+                                        topic.lastMessage?.date ?: 0
+                                )
+                            if (TeleCloudAdoption
+                                    .isRediscoverableFolderTopic(
+                                        candidate, defaultId,
+                                        defaultName, legacyNames
+                                    )
+                            ) {
+                                val folderId = TeleCloudAdoption
+                                    .rediscoveredFolderId(
+                                        chatId, topic.info.forumTopicId
+                                    )
+                                rediscovered.add(
+                                    TeleCloudFolder(
+                                        id = folderId,
+                                        name = topic.info.name,
+                                        colorArgb = TeleCloudFolderPalette[
+                                            (folderId.hashCode()
+                                                .mod(
+                                                    TeleCloudFolderPalette.size
+                                                ))
+                                        ],
+                                        createdAt =
+                                            topic.info.creationDate
+                                                .toLong() * 1000L,
+                                        category =
+                                            category.name.lowercase()
+                                    )
+                                )
+                                rediscoveredMappings.add(
+                                    FolderTopicMapping(
+                                        folderId, topic.info.name,
+                                        category, chatId,
+                                        topic.info.forumTopicId,
+                                        manager.currentUserIdOrZero
+                                            .takeIf { it != 0L }
+                                            ?: accountId
+                                    )
+                                )
+                            }
+                        }
+                        nextRoom()
+                    }
+                }
+            }
+            nextRoom()
+        }
+
         // Phase 3: one separate topic per existing user folder, inside
         // the matching category group. A folder whose mapping pointed
         // at an old channel gets its topic recreated in the new group
@@ -2151,7 +2658,7 @@ class TelegramStorage(
                             "first file uploaded into it."
                     )
                 }
-                cleanupPhase()
+                rediscoverFolderTopicsPhase()
             } else {
                 val folder = foldersToBackfill[index]
                 val category = folderMapping(folder.id)?.category
@@ -2475,8 +2982,17 @@ class TelegramStorage(
         title: String,
         callback: (StorageResult<Unit>) -> Unit
     ) {
-        if (isFloodPaused()) {
-            callback(StorageResult.Failure(floodCalmMessage(layout())))
+        // Only the logo's own flood deadline gates the logo; the
+        // setup flood pause is for group/topic/tab mutations and
+        // is checked by the caller before this phase runs.
+        if (isLogoFloodPaused()) {
+            callback(
+                StorageResult.Failure(
+                    TelegramFloodWait.logoCalmMessageForRemaining(
+                        logoFloodRemainingMs()
+                    )
+                )
+            )
             return
         }
         if (chatId == 0L) {
@@ -2509,9 +3025,19 @@ class TelegramStorage(
                 photo = TdApi.InputFileLocal().apply { path = logoFile.absolutePath }
             }
         }
-        send(request) { _, error ->
+        // recordSetupFlood = false: a logo flood wait must not
+        // pause groups, backup or the tab (see recordLogoFloodWait).
+        send(request, recordSetupFlood = false) { _, error ->
             if (error != null) {
-                callback(StorageResult.Failure(friendlyError(error)))
+                callback(
+                    StorageResult.Failure(
+                        if (TelegramFloodWait.isFlood(error)) {
+                            recordLogoFloodWait(error)
+                        } else {
+                            "Group logo failed for $title: $error"
+                        }
+                    )
+                )
             } else {
                 // SetChatPhoto answering Ok is not proof the avatar
                 // stuck (TE letter avatars shipped that way): read
@@ -2606,10 +3132,11 @@ class TelegramStorage(
      * already loaded, from the start of the main list only, so a
      * TeleCloud group that was archived, beyond the first 100 chats,
      * or simply not loaded yet after a fresh login was invisible and
-     * setup created a new one. Now both chat lists are fully loaded
-     * with LoadChats until Telegram answers 404 (all loaded), the
-     * ids are read back with a large limit, and a server title search
-     * for "TeleCloud" is merged in. [chatIndexComplete] records
+     * setup created a new one. Now the main, archived and every
+     * chat-folder list are fully loaded with LoadChats until
+     * Telegram answers 404 (all loaded), the ids are read back
+     * with a large limit, and a server title search per exact
+     * room title is merged in. [chatIndexComplete] records
      * whether "no existing group" is actually proven; ensureRoom
      * refuses to create blind when it is not.
      */
@@ -2622,10 +3149,18 @@ class TelegramStorage(
             return
         }
         val chatIds = linkedSetOf<Long>()
-        var listsFullyLoaded = 0
+        var mainFullyLoaded = false
+        var archiveFullyLoaded = false
         var listsTruncated = false
-        var searchAnswered = false
         var firstError: String? = null
+        // Read-back limit per list. The old 1000 truncated busy
+        // accounts: an existing TeleCloud group past the first
+        // 1000 chats was invisible, so adoption failed and setup
+        // either recreated it or refused forever. GetChats has no
+        // offset, so the limit must cover the whole loaded list;
+        // hitting it still marks the index incomplete (no blind
+        // creation) instead of pretending absence was proven.
+        val readLimit = 10000
 
         fun finishIndex() {
             val ids = chatIds.toList()
@@ -2634,14 +3169,18 @@ class TelegramStorage(
             lateinit var next: () -> Unit
             next = {
                 if (index >= ids.size) {
-                    // Only both chat lists fully loaded (and not
-                    // truncated by the read limit) prove that no
-                    // existing group was missed. A server title
-                    // search answering is NOT proof: it is capped
+                    // Only the main AND archived lists fully loaded
+                    // (LoadChats 404) and not truncated prove that
+                    // no existing group was missed. Folder lists
+                    // and server title searches add candidates but
+                    // are NOT proof of absence: search is capped
                     // and lags for just-created chats, and trusting
                     // it alone is how duplicates were created.
-                    chatIndexComplete = listsFullyLoaded >= 2 &&
-                        !listsTruncated
+                    chatIndexComplete = TeleCloudAdoption
+                        .chatIndexComplete(
+                            mainFullyLoaded, archiveFullyLoaded,
+                            listsTruncated
+                        )
                     // Never cache an incomplete empty index: a retry
                     // must rescan instead of trusting it.
                     if (found.isNotEmpty() || chatIndexComplete) {
@@ -2675,31 +3214,49 @@ class TelegramStorage(
             next()
         }
 
-        // Server title search: finds TeleCloud chats even when the
-        // local chat lists have not loaded them yet.
-        fun searchOnServer() {
+        // Server title search per exact room title (plus the
+        // shared "TeleCloud" query): finds TeleCloud chats even
+        // when the local chat lists have not loaded them yet, and
+        // a single capped "TeleCloud" search cannot hide a room
+        // behind 100 other matches.
+        val searchQueries = (
+            StorageCategory.entries.map { it.roomTitle } +
+                listOf(ALL_BACKUP_TITLE, CHAT_FOLDER_NAME)
+            ).distinct()
+        fun searchOnServer(queryIndex: Int) {
+            if (queryIndex >= searchQueries.size) {
+                finishIndex()
+                return
+            }
             val search = TdApi.SearchChatsOnServer().apply {
-                query = "TeleCloud"
+                query = searchQueries[queryIndex]
                 typeFilter = null
                 limit = 100
             }
             send(search) { result, error ->
                 val chats = result as? TdApi.Chats
                 if (chats != null) {
-                    searchAnswered = true
                     chats.chatIds.forEach { chatIds.add(it) }
                 } else if (firstError == null) {
                     firstError = error
                 }
-                finishIndex()
+                searchOnServer(queryIndex + 1)
             }
         }
 
-        fun readList(chatList: TdApi.ChatList, done: () -> Unit) {
-            send(TdApi.GetChats(chatList, 1000)) { result, error ->
+        fun readList(
+            chatList: TdApi.ChatList,
+            countsForCompleteness: Boolean,
+            done: () -> Unit
+        ) {
+            send(TdApi.GetChats(chatList, readLimit)) { result, error ->
                 val chats = result as? TdApi.Chats
                 if (chats != null) {
-                    if (chats.chatIds.size >= 1000) listsTruncated = true
+                    if (countsForCompleteness &&
+                        chats.chatIds.size >= readLimit
+                    ) {
+                        listsTruncated = true
+                    }
                     chats.chatIds.forEach { chatIds.add(it) }
                 } else if (firstError == null) {
                     firstError = error
@@ -2708,12 +3265,21 @@ class TelegramStorage(
             }
         }
 
-        // LoadChats pages chats in through updates; a 404 error means
-        // the whole list is loaded. The raw send is used here because
-        // the error code, not just its message, decides completion.
-        fun loadList(chatList: TdApi.ChatList, roundsLeft: Int, done: () -> Unit) {
+        // LoadChats pages chats in through updates; a 404 error
+        // means the whole list is loaded. The raw send is used
+        // here because the error code, not just its message,
+        // decides completion. Rounds cover readLimit chats; the
+        // old 30 rounds (3000) silently stopped short on busy
+        // accounts and the index then claimed completeness.
+        fun loadList(
+            chatList: TdApi.ChatList,
+            countsForCompleteness: Boolean,
+            onFullyLoaded: () -> Unit,
+            roundsLeft: Int,
+            done: () -> Unit
+        ) {
             if (roundsLeft <= 0) {
-                readList(chatList, done)
+                readList(chatList, countsForCompleteness, done)
                 return
             }
             val load = TdApi.LoadChats().apply {
@@ -2723,15 +3289,18 @@ class TelegramStorage(
             val sent = manager.sendRaw(load) { result ->
                 val error = result as? TdApi.Error
                 when {
-                    error == null -> loadList(chatList, roundsLeft - 1, done)
+                    error == null -> loadList(
+                        chatList, countsForCompleteness, onFullyLoaded,
+                        roundsLeft - 1, done
+                    )
                     error.code == 404 -> {
-                        listsFullyLoaded++
-                        readList(chatList, done)
+                        onFullyLoaded()
+                        readList(chatList, countsForCompleteness, done)
                     }
                     else -> {
                         recordFloodWait(error.message)
                         if (firstError == null) firstError = error.message
-                        readList(chatList, done)
+                        readList(chatList, countsForCompleteness, done)
                     }
                 }
             }
@@ -2741,9 +3310,36 @@ class TelegramStorage(
             }
         }
 
-        loadList(TdApi.ChatListMain(), 30) {
-            loadList(TdApi.ChatListArchive(), 30) {
-                searchOnServer()
+        // Folder (tab) chat lists too: a TeleCloud group that
+        // only surfaces through its chat folder must still be
+        // adopted, not recreated. Folder hits are candidates
+        // only; completeness still rests on main + archive.
+        fun loadFolderLists(folderIndex: Int) {
+            val folders = knownChatFolders.orEmpty()
+            if (folderIndex >= folders.size) {
+                searchOnServer(0)
+                return
+            }
+            val folderList = TdApi.ChatListFolder().apply {
+                chatFolderId = folders[folderIndex].id
+            }
+            loadList(
+                folderList, countsForCompleteness = false,
+                onFullyLoaded = {}, roundsLeft = 100
+            ) { loadFolderLists(folderIndex + 1) }
+        }
+
+        loadList(
+            TdApi.ChatListMain(), countsForCompleteness = true,
+            onFullyLoaded = { mainFullyLoaded = true },
+            roundsLeft = 100
+        ) {
+            loadList(
+                TdApi.ChatListArchive(), countsForCompleteness = true,
+                onFullyLoaded = { archiveFullyLoaded = true },
+                roundsLeft = 100
+            ) {
+                loadFolderLists(0)
             }
         }
     }
@@ -2779,7 +3375,7 @@ class TelegramStorage(
                 )
             } else {
                 ForumGroupCreator(onChatIdKnown = onChatIdKnown) { function, handler ->
-                    send(function, handler)
+                    send(function, handler = handler)
                 }.upgradeToForumGroup(
                     chat, title,
                     "Private TeleCloud storage room. " +
@@ -2832,7 +3428,7 @@ class TelegramStorage(
         val basicType = chat.type as? TdApi.ChatTypeBasicGroup
         val userId = manager.currentUserIdOrZero
         if ((type == null && basicType == null) ||
-            chat.title.trim() != title
+            chat.title != title
         ) {
             callback(false, null)
             return
@@ -2880,10 +3476,14 @@ class TelegramStorage(
                                 )
                             )
                         } else {
+                            // Exact marker phrase TeleCloud writes,
+                            // not any description mentioning the
+                            // word TeleCloud. Forum/channel shape
+                            // is judged by the caller through
+                            // TeleCloudAdoption.roomVerdict.
                             callback(
-                                description.contains(
-                                    "TeleCloud", ignoreCase = true
-                                ),
+                                TeleCloudAdoption
+                                    .hasDescriptionMarker(description),
                                 null
                             )
                         }
@@ -2998,6 +3598,9 @@ class TelegramStorage(
                 )
                 return
             }
+            // Reached only with no verified keeper (chooseCandidate
+            // adopts one when it exists); creation still requires
+            // the complete-index proof of absence.
             if (!chatIndexComplete) {
                 fail(
                     "Could not fully check your existing Telegram chats, " +
@@ -3273,7 +3876,7 @@ class TelegramStorage(
                         else fail(result.message)
                     }
                     is StorageResult.Success -> {
-                        val exactTitle = result.value.filter { it.title.trim() == title }
+                        val exactTitle = result.value.filter { it.title == title }
                         var scanIndex = 0
                         lateinit var scanNext: () -> Unit
                         scanNext = {
@@ -3472,12 +4075,24 @@ class TelegramStorage(
                 is StorageResult.Success -> {
                     val folderTopicIds = folderMappings()
                         .filter { it.roomChatId == chatId }.map { it.topicId }.toSet()
-                    val topicsByName = listed.value
-                        .filter {
-                            !it.info.isGeneral &&
-                                it.info.forumTopicId !in folderTopicIds
-                        }
-                        .groupBy { it.info.name.lowercase() }
+                    // Exact-name adoption (see TeleCloudAdoption):
+                    // "photos" is a user folder topic, not the
+                    // "Photos" default, and must not be adopted.
+                    val topicCandidates = listed.value.map { topic ->
+                        TeleCloudAdoption.TopicCandidate(
+                            topicId = topic.info.forumTopicId,
+                            name = topic.info.name,
+                            isGeneral = topic.info.isGeneral,
+                            isClosed = topic.info.isClosed,
+                            creatorIsSelf = (topic.info.creatorId
+                                as? TdApi.MessageSenderUser)?.userId ==
+                                manager.currentUserIdOrZero &&
+                                manager.currentUserIdOrZero != 0L,
+                            lastMessageIsFile = topic.lastMessage
+                                ?.let { toStorageFile(it) != null } == true,
+                            lastMessageDate = topic.lastMessage?.date ?: 0
+                        )
+                    }
                     var index = 0
                     lateinit var next: () -> Unit
                     next = {
@@ -3486,18 +4101,20 @@ class TelegramStorage(
                         } else {
                             val sector = sectors[index++]
                             val key = StorageRouting.sectorKey(roomKey, sector)
-                            val matches = topicsByName[sector.lowercase()].orEmpty()
+                            val matches = listed.value.filter {
+                                !it.info.isGeneral &&
+                                    it.info.name == sector &&
+                                    it.info.forumTopicId !in folderTopicIds
+                            }
                             val mappedTopicId = sectorTopicIds[key] ?: 0
-                            val existing = matches.maxWithOrNull(
-                                compareBy<TdApi.ForumTopic> {
-                                    val lastMessage = it.lastMessage
-                                    if (lastMessage != null &&
-                                        toStorageFile(lastMessage) != null
-                                    ) 1 else 0
-                                }.thenBy {
-                                    if (it.info.forumTopicId == mappedTopicId) 1 else 0
-                                }.thenBy { it.lastMessage?.date ?: 0 }
-                            )
+                            val chosen = TeleCloudAdoption
+                                .chooseDefaultTopic(
+                                    topicCandidates, sector,
+                                    folderTopicIds, mappedTopicId
+                                )
+                            val existing = matches.firstOrNull {
+                                it.info.forumTopicId == chosen?.topicId
+                            }
                             when {
                                 existing != null -> {
                                     sectorTopicIds[key] = existing.info.forumTopicId
@@ -3658,7 +4275,7 @@ class TelegramStorage(
                             skip("could not list topics: ${cached.message}")
                         is StorageResult.Success -> {
                             val found = cached.value.firstOrNull {
-                                !it.isGeneral && it.name.equals(extra.name, ignoreCase = true)
+                                !it.isGeneral && it.name == extra.name
                             }
                             when {
                                 found == null -> {
@@ -3799,60 +4416,95 @@ class TelegramStorage(
         }
     }
 
-    /** Topic list of one group (first 100; default/folder names searched). */
+    /** Topic list of one group (all topics, paged). */
     private fun listTopics(
         chatId: Long,
         query: String,
         callback: (StorageResult<List<TdApi.ForumTopicInfo>>) -> Unit
     ) {
-        val get = TdApi.GetForumTopics().apply {
-            this.chatId = chatId
-            this.query = query
-            offsetDate = 0
-            offsetMessageId = 0L
-            offsetForumTopicId = 0
-            limit = 100
-        }
-        send(get) { result, error ->
-            val topics = result as? TdApi.ForumTopics
-            if (topics == null) {
-                callback(
-                    StorageResult.Failure(
-                        friendlyError(error ?: "Telegram did not return the topic list.")
-                    )
+        listForumTopics(chatId, query) { listed ->
+            when (listed) {
+                is StorageResult.Success -> callback(
+                    StorageResult.Success(listed.value.map { it.info })
                 )
-            } else {
-                callback(StorageResult.Success(topics.topics.map { it.info }))
+                is StorageResult.Failure -> callback(
+                    StorageResult.Failure(listed.message)
+                )
             }
         }
     }
 
-    /** Topic list with last messages, for duplicate-topic choice. */
+    /**
+     * Topic list with last messages, ALL pages. The old single
+     * GetForumTopics(limit = 100) hid every topic past the first
+     * 100, so after a reinstall the existing default/folder topic
+     * was "missing" and a duplicate topic was created next to the
+     * one holding the files. Paging follows TDLib's offset triple
+     * (last topic's last-message date/id + forum topic id) until
+     * totalCount is covered, a page adds nothing new, or a safety
+     * cap is hit; a page failure fails the whole list so callers
+     * never create blind on a partial list.
+     */
     private fun listForumTopics(
         chatId: Long,
         query: String,
         callback: (StorageResult<List<TdApi.ForumTopic>>) -> Unit
     ) {
-        val get = TdApi.GetForumTopics().apply {
-            this.chatId = chatId
-            this.query = query
-            offsetDate = 0
-            offsetMessageId = 0L
-            offsetForumTopicId = 0
-            limit = 100
-        }
-        send(get) { result, error ->
-            val topics = result as? TdApi.ForumTopics
-            if (topics == null) {
-                callback(
-                    StorageResult.Failure(
-                        friendlyError(error ?: "Telegram did not return the topic list.")
+        val collected = linkedMapOf<Int, TdApi.ForumTopic>()
+        var offsetDate = 0
+        var offsetMessageId = 0L
+        var offsetForumTopicId = 0
+        var pagesLeft = 50
+        lateinit var nextPage: () -> Unit
+        nextPage = {
+            val get = TdApi.GetForumTopics().apply {
+                this.chatId = chatId
+                this.query = query
+                this.offsetDate = offsetDate
+                this.offsetMessageId = offsetMessageId
+                this.offsetForumTopicId = offsetForumTopicId
+                limit = 100
+            }
+            send(get) { result, error ->
+                val topics = result as? TdApi.ForumTopics
+                if (topics == null) {
+                    callback(
+                        StorageResult.Failure(
+                            friendlyError(
+                                error
+                                    ?: "Telegram did not return the topic list."
+                            )
+                        )
                     )
-                )
-            } else {
-                callback(StorageResult.Success(topics.topics.toList()))
+                } else {
+                    val before = collected.size
+                    topics.topics.forEach {
+                        collected[it.info.forumTopicId] = it
+                    }
+                    val last = topics.topics.lastOrNull()
+                    val addedNew = collected.size > before
+                    val coveredAll = topics.totalCount <= 0 ||
+                        collected.size >= topics.totalCount
+                    // A short page alone is not proof of the end
+                    // while totalCount says more topics exist.
+                    if (last == null || !addedNew || coveredAll ||
+                        pagesLeft <= 0
+                    ) {
+                        callback(
+                            StorageResult.Success(collected.values.toList())
+                        )
+                    } else {
+                        pagesLeft--
+                        offsetDate = last.lastMessage?.date
+                            ?: last.info.creationDate
+                        offsetMessageId = last.lastMessage?.id ?: 0L
+                        offsetForumTopicId = last.info.forumTopicId
+                        nextPage()
+                    }
+                }
             }
         }
+        nextPage()
     }
 
     /**
@@ -4069,7 +4721,7 @@ class TelegramStorage(
                 persistHalfFinishedRoom(roomKey, chatId)
             }
         ) { function, handler ->
-            send(function, handler)
+            send(function, handler = handler)
         }.create(
             title,
             "Private TeleCloud storage room. " +
@@ -4151,8 +4803,14 @@ class TelegramStorage(
                     else -> {
                         page.forEach { collected[it.id] = it }
                         val oldest = page.minOf { it.id }
+                        val decision = HistoryPaging.decide(
+                            page.size, oldest, fromMessageId
+                        )
                         when {
-                            page.size < 100 -> callback(
+                            // A short page is not the end of
+                            // history; only an empty page or a
+                            // page with nothing older is.
+                            decision.historyEnded -> callback(
                                 CollectedMessages(
                                     collected.values.toList(), complete = true
                                 )
@@ -4389,7 +5047,7 @@ class TelegramStorage(
                     false, true
                 )
                 chat == null || !isGroup ||
-                    chat.title.trim() != source.title ->
+                    chat.title != source.title ->
                     callback(false, "", false, true, false, false)
                 else -> proveTeleCloudChat(chat, source.title) { proven, _ ->
                     when {
@@ -4399,24 +5057,22 @@ class TelegramStorage(
                         )
                         proven != true ->
                             callback(false, "", false, true, false, false)
-                        else -> send(
-                            TdApi.GetChatHistory(
-                                source.oldChatId, 0L, 0, 100, false
-                            )
-                        ) { historyResult, _ ->
-                            val messages =
-                                (historyResult as? TdApi.Messages)
-                                    ?.messages?.toList()
+                        // Whole history, paged: a short first page
+                        // never proves a duplicate is empty.
+                        else -> collectChatHistory(source.oldChatId) { collected ->
+                            val messages = if (collected.error == null) {
+                                collected.messages
+                            } else null
                             val userMessages = messages
                                 ?.count { !isServiceMessage(it) }
                             val eligible = messages != null &&
                                 DuplicateGroupCleanup.isEligible(
-                                    exactTitle = chat.title.trim() ==
+                                    exactTitle = chat.title ==
                                         source.title,
                                     hasTeleCloudMarker = true,
                                     creatorProven = true,
                                     isKeeper = false,
-                                    historyComplete = messages.size < 100,
+                                    historyComplete = collected.complete,
                                     userMessageCount = userMessages ?: -1
                                 )
                             when {
@@ -4678,9 +5334,11 @@ class TelegramStorage(
                 return@listTopics
             }
             val groups = mutableListOf<Pair<String?, List<TdApi.Message>>>()
-            var complete = topics.size < 100
+            // listTopics pages through every topic now, so a
+            // successful listing is complete at any topic count.
+            var complete = listed is StorageResult.Success
             var firstError: String? = if (complete) null else
-                "it has 100 or more topics, so not all could be checked"
+                "its topics could not be listed"
             var index = 0
             lateinit var nextTopic: () -> Unit
             nextTopic = {
@@ -4832,8 +5490,8 @@ class TelegramStorage(
                 .orEmpty()
             when {
                 topicName == null ||
-                    topicName.equals(defaultName, ignoreCase = true) ||
-                    legacyNames.any { it.equals(topicName, ignoreCase = true) } ->
+                    topicName == defaultName ||
+                    legacyNames.any { it == topicName } ->
                     done(defaultTopicId)
                 else -> {
                     val cacheKey = topicName.lowercase()
@@ -4842,7 +5500,7 @@ class TelegramStorage(
                         return
                     }
                     val folderMapping = folderMappings().firstOrNull { mapping ->
-                        mapping.folderName.equals(topicName, ignoreCase = true) &&
+                        mapping.folderName == topicName &&
                             (source.category == null ||
                                 mapping.category == source.category)
                     }
@@ -4857,7 +5515,7 @@ class TelegramStorage(
                         val adopted = (listed as? StorageResult.Success)?.value
                             ?.firstOrNull {
                                 !it.isGeneral &&
-                                    it.name.equals(topicName, ignoreCase = true) &&
+                                    it.name == topicName &&
                                     it.forumTopicId != defaultTopicId
                             }
                         if (adopted != null) {
@@ -5206,32 +5864,86 @@ class TelegramStorage(
             }
         }
 
-        when {
-            layout.chatFolderId != 0 -> editTab(layout.chatFolderId)
-            else -> {
-                // Reinstall case: adopt a tab already named TeleCloud.
-                // UpdateChatFolders can arrive after login/setup has
-                // already started, so when TDLib has not told us about
-                // any folders yet, wait once and re-check instead of
-                // creating a second TeleCloud tab.
-                fun adoptOrCreate(waited: Boolean) {
-                    val adopted = knownChatFolders.firstOrNull {
-                        it.name?.text?.text.equals(
-                            CHAT_FOLDER_NAME, ignoreCase = true
-                        )
+        // Adoption by exact name + the group ids inside the tab
+        // (TeleCloudAdoption.chooseTab). Candidates are the
+        // persisted tab id and every tab exactly named TeleCloud;
+        // each is read back with GetChatFolder so the ids inside
+        // decide, not list order. The old code took the first
+        // case-insensitive name match and, when UpdateChatFolders
+        // had not arrived yet (or arrived before this storage
+        // object existed), created a second TeleCloud tab.
+        fun adoptOrCreate(waitsLeft: Int) {
+            val folders = knownChatFolders
+                ?: manager.knownChatFolderInfos
+            if (folders == null && layout.chatFolderId == 0) {
+                // TDLib has not reported chat folders yet: an
+                // existing TeleCloud tab may still appear, so
+                // wait briefly instead of creating a duplicate.
+                // After the wait, create; a later setup run adopts
+                // by name+ids and merges instead of duplicating
+                // groups.
+                if (waitsLeft > 0) {
+                    mainHandler.postDelayed(
+                        { adoptOrCreate(waitsLeft - 1) }, 500L
+                    )
+                    return
+                }
+                createTab()
+                return
+            }
+            val candidateIds = (
+                listOf(layout.chatFolderId) +
+                    folders.orEmpty()
+                        .filter {
+                            it.name?.text?.text == CHAT_FOLDER_NAME
+                        }
+                        .map { it.id }
+                ).filter { it != 0 }.distinct()
+            if (candidateIds.isEmpty()) {
+                createTab()
+                return
+            }
+            val candidates = mutableListOf<TeleCloudAdoption.TabCandidate>()
+            var index = 0
+            lateinit var nextCandidate: () -> Unit
+            nextCandidate = {
+                if (index >= candidateIds.size) {
+                    val chosen = TeleCloudAdoption.chooseTab(
+                        candidates, roomIds.toSet(), staleIds
+                    )
+                    if (chosen != null) editTab(chosen.folderId)
+                    else createTab()
+                } else {
+                    val folderId = candidateIds[index++]
+                    val get = TdApi.GetChatFolder().apply {
+                        chatFolderId = folderId
                     }
-                    when {
-                        adopted != null -> editTab(adopted.id)
-                        !waited && knownChatFolders.isEmpty() ->
-                            mainHandler.postDelayed(
-                                { adoptOrCreate(waited = true) }, 1500L
+                    send(get) { result, _ ->
+                        val folder = result as? TdApi.ChatFolder
+                        if (folder != null) {
+                            candidates.add(
+                                TeleCloudAdoption.TabCandidate(
+                                    folderId = folderId,
+                                    name = folder.name?.text?.text
+                                        ?: folders.orEmpty()
+                                            .firstOrNull { it.id == folderId }
+                                            ?.name?.text?.text ?: "",
+                                    includedChatIds = (
+                                        folder.includedChatIds.toList() +
+                                            folder.pinnedChatIds.toList()
+                                        ).toSet(),
+                                    isPersisted =
+                                        folderId == layout.chatFolderId
+                                )
                             )
-                        else -> createTab()
+                        }
+                        nextCandidate()
                     }
                 }
-                adoptOrCreate(waited = false)
             }
+            nextCandidate()
         }
+        adoptOrCreate(waitsLeft = 10)
     }
 
 
@@ -5363,15 +6075,15 @@ class TelegramStorage(
     private fun verifyTopic(mapping: FolderTopicMapping, callback: (Boolean) -> Unit) {
         // List by id, not by name: a topic renamed in Telegram must
         // still verify, or setup would create a duplicate topic and
-        // the folder would open on the new empty one. With 100 or
-        // more topics the mapped one may simply be past the page, so
-        // absence is not proof it is gone.
+        // the folder would open on the new empty one. The topic
+        // list is fully paged now, so absence is proof it is gone;
+        // a listing failure still assumes it exists (no blind
+        // duplicate creation).
         listTopics(mapping.roomChatId, "") { listed ->
             when (listed) {
                 is StorageResult.Failure -> callback(true)
                 is StorageResult.Success -> callback(
-                    listed.value.any { it.forumTopicId == mapping.topicId } ||
-                        listed.value.size >= 100
+                    listed.value.any { it.forumTopicId == mapping.topicId }
                 )
             }
         }
@@ -5474,7 +6186,7 @@ class TelegramStorage(
                 is StorageResult.Success -> {
                     val matches = listed.value.filter {
                         !it.info.isGeneral &&
-                            it.info.name.equals(name, ignoreCase = true) &&
+                            it.info.name == name &&
                             it.info.forumTopicId !in reservedIds
                     }
                     val adopted = chooseTopic(matches)
@@ -6255,15 +6967,18 @@ class TelegramStorage(
         val name: String
         val mime: String
         var durationSeconds = 0
+        var thumbnail: TdApi.File? = null
         when (content) {
             is TdApi.MessageVideoNote -> {
                 file = content.videoNote.video
+                thumbnail = content.videoNote.thumbnail?.file
                 durationSeconds = content.videoNote.duration
                 name = "Video note ${message.id}.mp4"
                 mime = "video/mp4"
             }
             is TdApi.MessageSticker -> {
                 file = content.sticker.sticker
+                thumbnail = content.sticker.thumbnail?.file
                 name = "Sticker ${message.id}.webp"
                 mime = "image/webp"
             }
@@ -6274,7 +6989,9 @@ class TelegramStorage(
                 file.size.coerceAtLeast(1L) * 100).toInt().coerceIn(0, 99)
         return TelegramCloudFile(
             message.id, file.id, name, mime, file.size, file.local.path,
-            progress, message.date, durationSeconds
+            progress, message.date, durationSeconds,
+            thumbnailFileId = thumbnail?.id ?: 0,
+            thumbnailPath = thumbnail?.local?.path ?: ""
         )
     }
 
@@ -6414,9 +7131,7 @@ class TelegramStorage(
                         val matches = (listed as? StorageResult.Success)?.value
                             ?.filter {
                                 !it.info.isGeneral &&
-                                    it.info.name.equals(
-                                        folder.name, ignoreCase = true
-                                    )
+                                    it.info.name == folder.name
                             }.orEmpty()
                         val winner = chooseTopic(matches)
                         if (matches.size <= 1 || winner == null) {
@@ -6530,7 +7245,7 @@ class TelegramStorage(
                     (listed as? StorageResult.Success)?.value
                         ?.filter {
                             !it.info.isGeneral &&
-                                it.info.name.equals(folder.name, ignoreCase = true) &&
+                                it.info.name == folder.name &&
                                 it.info.forumTopicId != defaultTopicId
                         }
                         ?.forEach { found.add(Triple(category, chatId, it)) }
@@ -6566,10 +7281,13 @@ class TelegramStorage(
     ) {
         val pageLimit = limit.coerceIn(1, 100)
         val collected = linkedMapOf<Long, TelegramCloudFile>()
-        var scannedMessages = 0
         var pagesScanned = 0
         var nextFrom = fromMessageId
         var canLoadMore = false
+        var loadError = ""
+        // Safety cap per listing call; hitting it reports
+        // canLoadMore instead of a false empty list.
+        val maxPages = 50
 
         fun finish() {
             val sorted = collected.values.sortedByDescending { it.messageId }
@@ -6588,7 +7306,8 @@ class TelegramStorage(
                             canLoadMore -> nextFrom
                             else -> 0L
                         },
-                        canLoadMore = canLoadMore || trimmed
+                        canLoadMore = canLoadMore || trimmed,
+                        loadError = loadError
                     )
                 )
             )
@@ -6602,40 +7321,40 @@ class TelegramStorage(
                 ) { result, error ->
                     val messages = result as? TdApi.Messages
                     if (messages == null) {
+                        // Exact Telegram error, with Retry in the UI.
+                        val exact = "Could not load files: " +
+                            (error ?: "unknown Telegram error")
                         if (collected.isEmpty()) {
-                            post(
-                                callback,
-                                StorageResult.Failure(
-                                    "Could not load files: " +
-                                        friendlyError(
-                                            error ?: "unknown Telegram error"
-                                        )
-                                )
-                            )
+                            post(callback, StorageResult.Failure(exact))
                         } else {
+                            loadError = exact
+                            canLoadMore = true
                             finish()
                         }
                     } else {
                         val raw = messages.messages.toList()
                         pagesScanned++
-                        scannedMessages += raw.size
                         raw.forEach { message ->
                             toStorageFile(message)?.let {
                                 collected[it.messageId] = it
                             }
                         }
                         val oldest = raw.minOfOrNull { it.id } ?: 0L
-                        // GetChatHistory includes the from-message, so
-                        // a page holding only that message is the end.
-                        val advanced = oldest != 0L && oldest != nextFrom
-                        canLoadMore = raw.size >= 100 && advanced
-                        if (advanced) nextFrom = oldest
-                        if (collected.size >= pageLimit || !canLoadMore ||
-                            pagesScanned >= 20 || scannedMessages >= 2000
+                        val decision = HistoryPaging.decide(
+                            raw.size, oldest, nextFrom
+                        )
+                        canLoadMore = decision.canLoadMore
+                        if (decision.canLoadMore) {
+                            nextFrom = decision.nextFromMessageId
+                        }
+                        if (HistoryPaging.shouldFetchAnotherPage(
+                                collected.size, pageLimit,
+                                pagesScanned, maxPages, decision
+                            )
                         ) {
-                            finish()
-                        } else {
                             nextPage()
+                        } else {
+                            finish()
                         }
                     }
                 }
@@ -6655,38 +7374,44 @@ class TelegramStorage(
                 send(search) { result, error ->
                     val found = result as? TdApi.FoundChatMessages
                     if (found == null) {
+                        val exact = "Could not load folder files: " +
+                            (error ?: "unknown Telegram error")
                         if (collected.isEmpty()) {
-                            post(
-                                callback,
-                                StorageResult.Failure(
-                                    "Could not load folder files: " +
-                                        friendlyError(
-                                            error ?: "unknown Telegram error"
-                                        )
-                                )
-                            )
+                            post(callback, StorageResult.Failure(exact))
                         } else {
+                            loadError = exact
+                            canLoadMore = true
                             finish()
                         }
                     } else {
                         val raw = found.messages.toList()
                         pagesScanned++
-                        scannedMessages += raw.size
                         raw.forEach { message ->
                             toStorageFile(message)?.let {
                                 collected[it.messageId] = it
                             }
                         }
                         val next = found.nextFromMessageId
-                        canLoadMore = next != 0L && raw.isNotEmpty() &&
-                            next != nextFrom
-                        if (canLoadMore) nextFrom = next
-                        if (collected.size >= pageLimit || !canLoadMore ||
-                            pagesScanned >= 20 || scannedMessages >= 2000
+                        // nextFromMessageId is TDLib's own paging
+                        // cursor; 0 (or no advance) is the end, a
+                        // short page is not.
+                        val decision = if (next != 0L &&
+                            next != nextFrom && raw.isNotEmpty()
                         ) {
-                            finish()
+                            HistoryPaging.Decision(true, next, false)
                         } else {
+                            HistoryPaging.Decision(false, 0L, true)
+                        }
+                        canLoadMore = decision.canLoadMore
+                        if (decision.canLoadMore) nextFrom = next
+                        if (HistoryPaging.shouldFetchAnotherPage(
+                                collected.size, pageLimit,
+                                pagesScanned, maxPages, decision
+                            )
+                        ) {
                             nextPage()
+                        } else {
+                            finish()
                         }
                     }
                 }

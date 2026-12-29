@@ -1748,10 +1748,13 @@ private fun FolderCard(
 }
 
 /**
- * Real thumbnail when the file is already downloaded and is an
- * image; otherwise the type icon on its gradient. TelegramCloudFile
- * carries no remote thumbnail or date yet (that model lives in
- * TelegramClientManager), so undownloaded files keep the icon.
+ * Real Telegram thumbnail for photo/video/document/animation/
+ * audio messages: the thumbnail file id from history is
+ * downloaded on demand (small, low priority) and shown; a
+ * downloaded image file itself is used when present. Only when
+ * Telegram has no thumbnail does the type icon on its gradient
+ * show, so pre-existing linked-chat media renders as media, not
+ * as generic icons.
  */
 @Composable
 internal fun CloudFileThumb(
@@ -1769,9 +1772,27 @@ internal fun CloudFileThumb(
         FileKind.Folders -> listOf(Color(0xFFFFD166), Color(0xFFF59A1B))
         else -> listOf(Color(0xFFFFB84D), Color(0xFFEE7A3D))
     }
-    val bitmap = remember(file.downloadedPath, file.messageId) {
-        val path = file.downloadedPath
-        if (path.isBlank() || kind != FileKind.Images) null else try {
+    val context = LocalContext.current
+    var thumbnailPath by remember(file.thumbnailFileId, file.messageId) {
+        mutableStateOf(file.thumbnailPath)
+    }
+    LaunchedEffect(file.thumbnailFileId, file.messageId) {
+        if (thumbnailPath.isBlank() && file.thumbnailFileId != 0) {
+            TelegramClientHub.get(context)
+                .downloadThumbnail(file.thumbnailFileId) { path ->
+                    if (path.isNotBlank()) thumbnailPath = path
+                }
+        }
+    }
+    val bitmap = remember(
+        file.downloadedPath, thumbnailPath, file.messageId
+    ) {
+        val path = when {
+            thumbnailPath.isNotBlank() -> thumbnailPath
+            kind == FileKind.Images -> file.downloadedPath
+            else -> ""
+        }
+        if (path.isBlank()) null else try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
             if (bounds.outWidth <= 0) null else {

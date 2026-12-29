@@ -38,7 +38,11 @@ data class TelegramCloudFile(
     /** Telegram message date, epoch seconds. 0 when unknown. */
     val dateEpochSeconds: Int = 0,
     /** Video/animation length in seconds. 0 when not applicable. */
-    val durationSeconds: Int = 0
+    val durationSeconds: Int = 0,
+    /** TDLib file id of the message thumbnail, 0 when none. */
+    val thumbnailFileId: Int = 0,
+    /** Local thumbnail path when already downloaded. */
+    val thumbnailPath: String = ""
 )
 
 /**
@@ -95,6 +99,18 @@ class TelegramClientManager(
     val savedMessagesChatIdOrZero: Long get() = savedMessagesChatId
     /** Signed-in user id, or 0 while unknown. For TelegramStorage. */
     val currentUserIdOrZero: Long get() = currentUserId
+
+    /**
+     * Chat folders (tabs) from the latest UpdateChatFolders, cached
+     * here because that update can arrive before TelegramStorage
+     * exists (fresh login after a reinstall); without the cache the
+     * existing "TeleCloud" tab was invisible and a second one was
+     * created. Null = TDLib has not reported folders yet, which is
+     * different from an empty list (account really has no tabs).
+     */
+    @Volatile private var chatFolderInfos: List<TdApi.ChatFolderInfo>? = null
+    val knownChatFolderInfos: List<TdApi.ChatFolderInfo>?
+        get() = chatFolderInfos
 
     // Extra update listeners (e.g. TelegramStorage watching UpdateFile /
     // UpdateChatFolders). Auth handling above stays the single owner of
@@ -204,6 +220,8 @@ class TelegramClientManager(
             when (update) {
                 is TdApi.UpdateAuthorizationState -> handleAuthorizationState(update.authorizationState, apiId, apiHash)
                 is TdApi.UpdateFile -> updateCloudFile(update.file)
+                is TdApi.UpdateChatFolders ->
+                    chatFolderInfos = update.chatFolders.toList()
             }
             externalUpdateListeners.forEach { listener ->
                 try { listener(update) } catch (_: Throwable) { }
@@ -282,14 +300,29 @@ class TelegramClientManager(
     }
 
     /**
-     * Finds groups and channels created by the signed-in account.
-     * Main and archived chat lists are both scanned; only chats where
-     * Telegram reports the current user as the creator are shown.
+     * Finds the account's pre-existing groups and channels for the
+     * linked-chats list. Main, archived and every chat-folder list
+     * are paged in with LoadChats until TDLib answers 404 (all
+     * loaded), then read back with a large limit: after a
+     * reinstall the local database is empty, and the old single
+     * GetChats(1000) with no paging saw only whatever happened to
+     * be loaded, so existing groups/channels (and their data)
+     * were missing. Every group/channel the account belongs to
+     * is listed, not only ones it created; TeleCloud's own rooms
+     * are filtered out by the UI.
      */
     fun refreshAccountGroupsAndChannels(userId: Long = currentUserId) {
         val activeClient = client ?: return
         if (userId == 0L) return
         val chatIds = ConcurrentHashMap.newKeySet<Long>()
+        val lists = mutableListOf<TdApi.ChatList>(
+            TdApi.ChatListMain(), TdApi.ChatListArchive()
+        )
+        chatFolderInfos.orEmpty().forEach { folder ->
+            lists.add(
+                TdApi.ChatListFolder().apply { chatFolderId = folder.id }
+            )
+        }
         val listsFinished = java.util.concurrent.atomic.AtomicInteger(0)
 
         fun finishScan() {
@@ -312,7 +345,7 @@ class TelegramClientManager(
                     persistFolders()
                     publish(TelegramAuthUiState(
                         TelegramAuthUiState.Stage.AUTHORIZED,
-                        "Synced ${found.size} groups/channels created by your account.",
+                        "Synced ${found.size} groups/channels from your account.",
                         cloudFiles = latestCloudFiles
                     ))
                 }
@@ -325,25 +358,37 @@ class TelegramClientManager(
                         is TdApi.ChatTypeSupergroup -> if (type.isChannel) "Channel" else "Group"
                         else -> null
                     }
-                    if (chat == null || kind == null) {
-                        completed()
-                    } else {
-                        activeClient.send(TdApi.GetChatMember(chatId, TdApi.MessageSenderUser(userId))) { memberResult ->
-                            val member = memberResult as? TdApi.ChatMember
-                            if (member?.status is TdApi.ChatMemberStatusCreator) {
-                                found.add(TelegramCloudFolder(chat.id, chat.title, kind))
-                            }
-                            completed()
-                        }
+                    if (chat != null && kind != null) {
+                        found.add(TelegramCloudFolder(chat.id, chat.title, kind))
                     }
+                    completed()
                 }
             }
         }
 
-        fun loadChatList(chatList: TdApi.ChatList) {
-            activeClient.send(TdApi.GetChats(chatList, 1000)) { result ->
+        fun readChatList(chatList: TdApi.ChatList) {
+            activeClient.send(TdApi.GetChats(chatList, 10000)) { result ->
                 if (result is TdApi.Chats) result.chatIds.forEach { chatIds.add(it) }
-                if (listsFinished.incrementAndGet() == 2) finishScan()
+                if (listsFinished.incrementAndGet() == lists.size) finishScan()
+            }
+        }
+
+        fun loadChatList(chatList: TdApi.ChatList, roundsLeft: Int) {
+            if (roundsLeft <= 0) {
+                readChatList(chatList)
+                return
+            }
+            val load = TdApi.LoadChats().apply {
+                this.chatList = chatList
+                limit = 100
+            }
+            activeClient.send(load) { result ->
+                val error = result as? TdApi.Error
+                when {
+                    error == null -> loadChatList(chatList, roundsLeft - 1)
+                    // 404 = the whole list is loaded.
+                    else -> readChatList(chatList)
+                }
             }
         }
         publish(TelegramAuthUiState(
@@ -352,8 +397,7 @@ class TelegramClientManager(
             cloudFiles = latestCloudFiles,
             cloudLoading = true
         ))
-        loadChatList(TdApi.ChatListMain())
-        loadChatList(TdApi.ChatListArchive())
+        lists.forEach { loadChatList(it, roundsLeft = 100) }
     }
 
     fun refreshSavedMessages() {
@@ -428,7 +472,12 @@ class TelegramClientManager(
                 if (oldestInPage > 0L) {
                     oldestLoadedMessageId = if (oldestLoadedMessageId == 0L) oldestInPage else minOf(oldestLoadedMessageId, oldestInPage)
                 }
-                canLoadMoreSavedMessages = page.size >= 100 && oldestInPage > 0L
+                // A short page is not the end of history (see
+                // HistoryPaging); only an empty page or a page
+                // with nothing older than the offset ends it.
+                canLoadMoreSavedMessages = HistoryPaging.decide(
+                    page.size, oldestInPage, offsetMessageId
+                ).canLoadMore
                 val pageFiles = page.mapNotNull { toCloudFile(it) }
                 latestCloudFiles = (if (loadOlder) latestCloudFiles + pageFiles else pageFiles)
                     .distinctBy { it.messageId }
@@ -463,25 +512,30 @@ class TelegramClientManager(
         val name: String
         val mime: String
         var durationSeconds = 0
+        var thumbnail: TdApi.File? = null
         when (content) {
             is TdApi.MessageDocument -> {
                 file = content.document.document
+                thumbnail = content.document.thumbnail?.file
                 name = content.document.fileName.ifBlank { "Document ${message.id}" }
                 mime = content.document.mimeType.ifBlank { "application/octet-stream" }
             }
             is TdApi.MessageVideo -> {
                 file = content.video.video
+                thumbnail = content.video.thumbnail?.file
                 durationSeconds = content.video.duration
                 name = content.video.fileName.ifBlank { "Video ${message.id}.mp4" }
                 mime = content.video.mimeType.ifBlank { "video/mp4" }
             }
             is TdApi.MessageAudio -> {
                 file = content.audio.audio
+                thumbnail = content.audio.albumCoverThumbnail?.file
                 name = content.audio.fileName.ifBlank { "Audio ${message.id}" }
                 mime = content.audio.mimeType.ifBlank { "audio/mpeg" }
             }
             is TdApi.MessageAnimation -> {
                 file = content.animation.animation
+                thumbnail = content.animation.thumbnail?.file
                 durationSeconds = content.animation.duration
                 name = content.animation.fileName.ifBlank { "Animation ${message.id}.mp4" }
                 mime = content.animation.mimeType.ifBlank { "video/mp4" }
@@ -489,6 +543,11 @@ class TelegramClientManager(
             is TdApi.MessagePhoto -> {
                 val largest = content.photo.sizes.maxByOrNull { it.photo.size } ?: return null
                 file = largest.photo
+                // Smallest size is the thumbnail; the largest is
+                // the file itself and is never auto-downloaded
+                // just to render a list row.
+                thumbnail = content.photo.sizes
+                    .minByOrNull { it.photo.size }?.photo
                 name = "Photo_${message.id}.jpg"
                 mime = "image/jpeg"
             }
@@ -503,7 +562,9 @@ class TelegramClientManager(
             (file.local.downloadedSize.toDouble() / file.size.coerceAtLeast(1L) * 100).toInt().coerceIn(0, 99)
         return TelegramCloudFile(
             message.id, file.id, name, mime, file.size, file.local.path,
-            progress, message.date, durationSeconds
+            progress, message.date, durationSeconds,
+            thumbnailFileId = thumbnail?.id ?: 0,
+            thumbnailPath = thumbnail?.local?.path ?: ""
         )
     }
 
@@ -606,6 +667,34 @@ class TelegramClientManager(
     fun downloadCloudFile(fileId: Int) {
         client?.send(TdApi.DownloadFile(fileId, 32, 0L, 0L, false)) { result ->
             if (result is TdApi.Error) publish(TelegramAuthUiState(TelegramAuthUiState.Stage.AUTHORIZED, "Download failed: ${result.message}", cloudFiles = latestCloudFiles))
+        }
+    }
+
+    /**
+     * Downloads one small message thumbnail for a list row and
+     * reports its local path ("" on failure). Low priority and
+     * synchronous so the callback carries the finished file;
+     * never publishes auth state, so a thumbnail failure cannot
+     * leak an error onto unrelated screens.
+     */
+    fun downloadThumbnail(fileId: Int, callback: (String) -> Unit) {
+        val activeClient = client
+        if (activeClient == null || fileId == 0) {
+            callback("")
+            return
+        }
+        activeClient.send(
+            TdApi.DownloadFile(fileId, 1, 0L, 0L, true)
+        ) { result ->
+            val file = result as? TdApi.File
+            val path = file?.local?.path ?: ""
+            mainHandler.post {
+                callback(
+                    if (file?.local?.isDownloadingCompleted == true) {
+                        path
+                    } else ""
+                )
+            }
         }
     }
 
