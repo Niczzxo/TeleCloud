@@ -167,11 +167,21 @@ class TeleCloudGroupCreationTest {
         var creatorSites = 0
         dir.listFiles { f -> f.extension == "kt" }?.forEach { file ->
             val text = file.readText()
-            assertFalse(
-                "${file.name}: $banned is banned; create via " +
-                    "ForumGroupCreator (basic group -> upgrade -> forum)",
-                text.contains(banned)
-            )
+            val occurrences = text.split(banned).size - 1
+            if (file.name == "TelegramStorage.kt") {
+                // One explicit user-channel site only; core rooms
+                // still use ForumGroupCreator below.
+                assertTrue(
+                    "only one explicit user channel site allowed",
+                    occurrences <= 1 && text.contains("isChannel = true")
+                )
+            } else {
+                assertFalse(
+                    "${file.name}: $banned is banned; create via " +
+                        "ForumGroupCreator (basic group -> upgrade -> forum)",
+                    text.contains(banned)
+                )
+            }
             if (text.contains("ForumGroupCreator {")) creatorSites++
         }
         assertTrue(

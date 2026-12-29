@@ -420,6 +420,7 @@ private fun TeleCloudApp() {
     // cloud folder to open on the Cloud tab (cloud search result).
     var savedOpenSignal by remember { mutableIntStateOf(0) }
     var pendingCloudFolder by remember { mutableStateOf<TeleCloudFolder?>(null) }
+    var pendingTelegramChat by remember { mutableStateOf<TelegramCloudFolder?>(null) }
     // Files chosen in the system picker, shown in the UI file
     // multi-select upload sheet before anything uploads.
     var pendingUploadPick by remember { mutableStateOf<List<PickedUploadFile>?>(null) }
@@ -1447,6 +1448,12 @@ private fun TeleCloudApp() {
                                     pushOrigin()
                                     cloudRootOpen = false
                                     selected = Tab.Telegram
+                                },
+                                onOpenTelegramChat = { chat ->
+                                    pushOrigin()
+                                    cloudRootOpen = false
+                                    pendingTelegramChat = chat
+                                    selected = Tab.Telegram
                                 }
                             )
                             currentRoute == "VaultSettings" -> VaultSettingsScreen(
@@ -1486,7 +1493,7 @@ private fun TeleCloudApp() {
                                         CloudFoldersScreen(
                                         telegramConnected = telegramConnected,
                                         accountName = telegramAuthState.value.displayName,
-                                        cloudFileCount = telegramAuthState.value.cloudFiles.size,
+                                        cloudFileCount = maxOf(OwnTelegramChats.totalFiles(telegramAuthState.value.folders), telegramAuthState.value.cloudFiles.size),
                                         cloudFileCountIsLoadedOnly = telegramAuthState.value.canLoadMore,
                                         rootUri = rootUri,
                                         onConnectTelegram = { selectTab(Tab.Telegram) },
@@ -1523,6 +1530,15 @@ private fun TeleCloudApp() {
                                         onOpenVaultSettings = {
                                             pushOrigin()
                                             vaultSettingsOpen = true
+                                        },
+                                        accountUsername = telegramAuthState.value.username,
+                                        accountPhotoPath = telegramAuthState.value.profilePhotoPath,
+                                        accountBio = telegramAuthState.value.profileBio,
+                                        telegramFolders = telegramAuthState.value.folders,
+                                        onOpenTelegramChat = { chat ->
+                                            pushOrigin()
+                                            pendingTelegramChat = chat
+                                            selected = Tab.Telegram
                                         }
                                         )
                                     }
@@ -1572,6 +1588,10 @@ private fun TeleCloudApp() {
                                             pendingFolder = pendingCloudFolder,
                                             onPendingFolderConsumed = {
                                                 pendingCloudFolder = null
+                                            },
+                                            pendingChat = pendingTelegramChat,
+                                            onPendingChatConsumed = {
+                                                pendingTelegramChat = null
                                             },
                                             onOpenCloudFile = { file, siblings ->
                                                 openCloudFile(file, siblings)
@@ -1895,6 +1915,7 @@ private fun TeleCloudApp() {
             // above content/nav/onboarding, outside the backdrop
             // source, inside backdrop+dark+animations providers.
             TcToastHost()
+            TeleCloudUpdateHost()
         }
         }
         }
@@ -4788,6 +4809,8 @@ private fun SavedMessagesScreen(
     savedOpenSignal: Int = 0,
     pendingFolder: TeleCloudFolder? = null,
     onPendingFolderConsumed: () -> Unit = {},
+    pendingChat: TelegramCloudFolder? = null,
+    onPendingChatConsumed: () -> Unit = {},
     onOpenCloudFile: (TelegramCloudFile, List<TelegramCloudFile>) -> Unit = { _, _ -> },
     scrollState: ScrollState,
     scrollTopSignal: Int,
@@ -5136,6 +5159,27 @@ private fun SavedMessagesScreen(
             savedOpen = false
             openFolder(folder)
             onPendingFolderConsumed()
+        }
+    }
+    LaunchedEffect(pendingChat) {
+        val chat = pendingChat
+        if (chat != null) {
+            savedOpen = false
+            val roomKey = StorageCategory.entries
+                .firstOrNull { it.roomTitle == chat.title }?.name
+                ?: if (chat.title == TelegramStorage.ALL_BACKUP_TITLE) {
+                    StorageRouting.ALL_BACKUP_KEY
+                } else null
+            if (roomKey != null) {
+                openGroup(roomKey, chat.title, 0xFF5A8DFFL)
+            } else {
+                openDetail(CloudDetailTarget(
+                    kind = CloudDetailKind.LINKED, title = chat.title,
+                    subtitle = if (chat.kind == "Channel") "Your channel" else "Your group",
+                    chatId = chat.chatId
+                ))
+            }
+            onPendingChatConsumed()
         }
     }
 
@@ -5894,20 +5938,24 @@ private fun SavedMessagesScreen(
                             })
                             .padding(14.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Folder, null, tint = Color(color),
-                            modifier = Modifier.size(38.dp)
-                        )
+                        val roomChat = state.folders.firstOrNull { it.chatId == chatId }
+                        if (roomChat != null && (roomChat.photoPath.isNotBlank() || roomChat.photoFileId != 0)) {
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(Color(color))) {
+                                TelegramPhotoOrInitial(roomChat.photoPath, roomChat.photoFileId, title, Modifier.fillMaxSize())
+                            }
+                        } else {
+                            Icon(Icons.Default.Folder, null, tint = Color(color), modifier = Modifier.size(38.dp))
+                        }
                         Spacer(Modifier.height(10.dp))
                         Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
                             when {
                                 chatId == 0L -> "Group · setting up automatically"
-                                layout.roomOrigins[roomKey] == "found" ->
-                                    "Group · Found existing"
-                                layout.roomOrigins[roomKey] == "created" ->
-                                    "Group · Created"
-                                else -> "Group"
+                                roomChat != null && roomChat.fileCount >= 0 ->
+                                    "Group · ${roomChat.fileCount} files"
+                                layout.roomOrigins[roomKey] == "found" -> "Group · Found existing"
+                                layout.roomOrigins[roomKey] == "created" -> "Group · Created"
+                                else -> "Group · Syncing\u2026"
                             },
                             color = TcMutedNow, fontSize = 12.sp
                         )
@@ -6022,10 +6070,9 @@ private fun SavedMessagesScreen(
 
             // Telegram linked chats: his other chats, clearly
             // separate from TeleCloud structure, never folder cards.
-            MainSectionLabel("Telegram linked chats", count = "${linkedChats.size}")
+            MainSectionLabel("Your groups and channels", count = "${linkedChats.size}")
             Text(
-                "Your other Telegram groups and channels. These are not " +
-                    "TeleCloud folders.",
+                "Groups and channels you created on Telegram.",
                 color = TcMutedNow, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 2.dp, bottom = 10.dp)
             )
@@ -6033,12 +6080,12 @@ private fun SavedMessagesScreen(
                 WhiteCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
                         Text(
-                            "No linked chats found yet",
+                            "No groups or channels created by you yet",
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "Your Telegram groups and channels " +
-                                "appear here, separate from TeleCloud.",
+                            "Only groups and channels you created " +
+                                "appear here.",
                             color = TcMutedNow, fontSize = 13.sp, lineHeight = 19.sp
                         )
                     }
@@ -6054,9 +6101,9 @@ private fun SavedMessagesScreen(
                                         kind = CloudDetailKind.LINKED,
                                         title = chat.title,
                                         subtitle = if (chat.kind == "Channel") {
-                                            "Linked channel"
+                                            "Your channel"
                                         } else {
-                                            "Linked group"
+                                            "Your group"
                                         },
                                         chatId = chat.chatId
                                     )
@@ -6067,10 +6114,16 @@ private fun SavedMessagesScreen(
                                 Modifier.fillMaxWidth().padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Default.Forum, null, tint = TcMutedNow,
-                                    modifier = Modifier.size(34.dp)
-                                )
+                                Box(
+                                    Modifier.size(44.dp).clip(CircleShape)
+                                        .background(TcSegmentTrackNow),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    TelegramPhotoOrInitial(
+                                        chat.photoPath, chat.photoFileId,
+                                        chat.title, Modifier.fillMaxSize()
+                                    )
+                                }
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -6078,11 +6131,8 @@ private fun SavedMessagesScreen(
                                         maxLines = 1
                                     )
                                     Text(
-                                        if (chat.kind == "Channel") {
-                                            "Linked channel"
-                                        } else {
-                                            "Linked group"
-                                        },
+                                        (if (chat.kind == "Channel") "Your channel" else "Your group") +
+                                            if (chat.fileCount >= 0) " · ${chat.fileCount} files" else " · Syncing\u2026",
                                         color = TcMutedNow, fontSize = 12.sp
                                     )
                                 }
@@ -6362,7 +6412,7 @@ private fun SavedMessagesScreen(
             initialCategory = if (parentCategory != null) null else
                 (detailCategory ?: StorageCategory.PHOTOS).name.lowercase(),
             onDismiss = { showCreateFolder = false },
-            onConfirm = { name, color, pickedCategory ->
+            onConfirm = { name, color, pickedCategory, _ ->
                 val chosenCategory = pickedCategory
                     ?: parentCategory?.name?.lowercase()
                     ?: StorageCategory.PHOTOS.name.lowercase()
@@ -6403,7 +6453,7 @@ private fun SavedMessagesScreen(
             initialColor = folder.colorArgb,
             confirmLabel = "Save",
             onDismiss = { editingFolder = null },
-            onConfirm = { name, color, _ ->
+            onConfirm = { name, color, _, _ ->
                 val next = localFolders.map {
                     if (it.id == folder.id) {
                         it.copy(name = name, colorArgb = color)

@@ -86,7 +86,7 @@ suspend fun tcCheckForUpdate(context: Context): TcUpdateInfo? = withContext(Disp
     val localCode = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
 
     val release = JSONObject(
-        httpGetText("https://api.github.com/repos/Niczzxo/TeleDrive/releases/latest")
+        httpGetText("https://api.github.com/repos/Niczzxo/TeleCloud/releases/latest")
     )
     val body = release.optString("body")
     val assets = release.optJSONArray("assets")
@@ -110,7 +110,7 @@ suspend fun tcCheckForUpdate(context: Context): TcUpdateInfo? = withContext(Disp
     // Authoritative version from the build file on main.
     try {
         val gradle = httpGetText(
-            "https://raw.githubusercontent.com/Niczzxo/TeleDrive/main/app/build.gradle.kts"
+            "https://raw.githubusercontent.com/Niczzxo/TeleCloud/main/app/build.gradle.kts"
         )
         Regex("""versionName\s*=\s*"([^"]+)"""").find(gradle)?.let { remoteName = it.groupValues[1] }
         Regex("""versionCode\s*=\s*([0-9]+)""").find(gradle)?.let {

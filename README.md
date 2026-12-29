@@ -50,3 +50,6 @@ The app-wide API ID and API Hash are supplied to GitHub Actions as repository se
 ## Telegram TDLib integration
 
 TeleCloud builds the official [Telegram TDLib](https://github.com/tdlib/td) Android Java/JNI client from a pinned upstream revision during GitHub Actions. Native libraries are packaged for Android ABIs and are not checked into the repository. The TDLib database encryption key is encrypted locally using Android Keystore. The shared API ID and API Hash are injected at build time from GitHub Actions secrets. Each user signs in with their own phone number and Telegram verification code. TDLib is distributed under the Boost Software License 1.0; see [licenses/TDLIB_BOOST_LICENSE_1_0.txt](licenses/TDLIB_BOOST_LICENSE_1_0.txt).
+
+## Project docs
+PRD.md DESIGN.md ARCHITECTURE.md DATABASE.md API.md AGENTS.md PLAN.md SETUP.md FEATURES.md AUTH_SECURITY.md MCP.md INTEGRATIONS.md TESTING.md DEBUGGING.md

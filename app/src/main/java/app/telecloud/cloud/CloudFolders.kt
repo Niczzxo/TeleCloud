@@ -101,7 +101,8 @@ data class TeleCloudFolder(
     // folder topic is created in. Subfolders inherit the parent value.
     // "mixed" only remains on folders made before the picker returned:
     // their group is decided by the first upload, then fixed.
-    val category: String = "mixed"
+    val category: String = "mixed",
+    val chatKind: String = "topic"
 )
 
 /** The one folder colour palette, shared by create, edit, the
@@ -133,7 +134,8 @@ class CloudFolderStore(context: Context) {
                     createdAt = item.optLong("createdAt", 0L),
                     lastOpenedAt = item.optLong("lastOpenedAt", 0L),
                     telegramChatId = item.optLong("telegramChatId", 0L).takeIf { it != 0L },
-                    category = item.optString("category", "mixed")
+                    category = item.optString("category", "mixed"),
+                    chatKind = item.optString("chatKind", "topic")
                 )
             }
         } catch (_: Exception) {
@@ -155,6 +157,7 @@ class CloudFolderStore(context: Context) {
                     .put("lastOpenedAt", folder.lastOpenedAt)
                     .put("telegramChatId", folder.telegramChatId ?: 0L)
                     .put("category", folder.category)
+                    .put("chatKind", folder.chatKind)
             )
         }
         prefs.edit().putString("folders", array.toString()).apply()
@@ -190,7 +193,12 @@ fun CloudFoldersScreen(
     onOpenVaultSettings: (() -> Unit)? = null,
     // True when cloudFileCount is only the loaded page, so the dark
     // card labels it loaded instead of claiming a total.
-    cloudFileCountIsLoadedOnly: Boolean = false
+    cloudFileCountIsLoadedOnly: Boolean = false,
+    accountUsername: String = "",
+    accountPhotoPath: String = "",
+    accountBio: String = "",
+    telegramFolders: List<TelegramCloudFolder> = emptyList(),
+    onOpenTelegramChat: (TelegramCloudFolder) -> Unit = {}
 ) {
     val context = LocalContext.current
     val store = remember { CloudFolderStore(context) }
@@ -201,6 +209,7 @@ fun CloudFoldersScreen(
     var deleting by remember { mutableStateOf<TeleCloudFolder?>(null) }
     var moving by remember { mutableStateOf<TeleCloudFolder?>(null) }
     var colourEditing by remember { mutableStateOf<TeleCloudFolder?>(null) }
+    var profileOpen by remember { mutableStateOf(false) }
     // 0 closed, 1 first-opening intro, 2 PIN pad, 3 open. One stage at a
     // time, so repeat taps cannot double-open or flicker the vault.
     var vaultStage by remember { mutableIntStateOf(0) }
@@ -372,6 +381,58 @@ fun CloudFoldersScreen(
         return
     }
 
+    if (profileOpen) {
+        Dialog(onDismissRequest = { profileOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        TcBottomSheet(visible = true, onDismiss = { profileOpen = false }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    Modifier.size(92.dp).clip(CircleShape)
+                        .background(tcCurrentPalette().darkGlass.first()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TelegramPhotoOrInitial(
+                        accountPhotoPath, 0, accountName, Modifier.fillMaxSize()
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    accountName.ifBlank { "TeleCloud" },
+                    fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TcInkNow
+                )
+                if (accountUsername.isNotBlank()) {
+                    Text("@$accountUsername", color = TcMutedNow, fontSize = 15.sp)
+                }
+                if (accountBio.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(accountBio, color = TcMutedNow, fontSize = 14.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (telegramConnected) "Connected to Telegram" else "Not connected",
+                    color = TcMutedNow, fontSize = 13.sp
+                )
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(52.dp).clip(CircleShape)
+                        .background(TcSelectedNow)
+                        .pressScaleClick(onClick = {
+                            profileOpen = false; onOpenSettings()
+                        }),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Settings", color = TcSelectedFgNow, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+        }
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = tcScreenBottomPadding())
@@ -426,14 +487,12 @@ fun CloudFoldersScreen(
                                     borderColor = Color.White.copy(alpha = 0.9f),
                                     gradientAngleDeg = 155f
                                 )
-                                .pressScaleClick(onClick = onOpenSettings),
+                                .pressScaleClick(onClick = { profileOpen = true }),
                             contentAlignment = Alignment.Center
                         ) {
-                            val initial = accountName.trim().firstOrNull()?.uppercase()
-                            Text(
-                                if (telegramConnected && initial != null) initial else "T",
-                                color = TcSelectedFgNow,
-                                fontWeight = FontWeight.Normal, fontSize = 17.sp
+                            TelegramPhotoOrInitial(
+                                accountPhotoPath, 0, accountName,
+                                Modifier.fillMaxSize()
                             )
                         }
                         if (telegramConnected) {
@@ -515,7 +574,7 @@ fun CloudFoldersScreen(
                     label = "homeFileCount"
                 )
                 val shownFolderCount by animateIntAsState(
-                    folders.count { it.parentId == null },
+                    folders.count { it.parentId == null } + telegramFolders.size,
                     tween(if (animationsEnabled) 450 else 0, easing = TcEase),
                     label = "homeFolderCount"
                 )
@@ -535,72 +594,48 @@ fun CloudFoldersScreen(
                             if (telegramConnected) onOpenOverview()
                             else onConnectTelegram()
                         })
-                        .padding(16.dp)
+                        .padding(20.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // HTML home .darkcard .logo holds the
-                        // TeleCloud logo image 48/14, not a cloud
-                        // icon (HTML:1508).
-                        TeleCloudLogo(Modifier.size(48.dp), cornerRadius = 14.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "TeleCloud", color = Color.White,
-                                fontWeight = FontWeight.Bold, fontSize = 16.5.sp,
-                                lineHeight = 18.sp
+                        Box(
+                            Modifier.size(46.dp).clip(CircleShape)
+                                .background(Color(0xFF4A8DFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Send, null, tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                                    .graphicsLayer { rotationZ = -18f }
                             )
-                            Row(
-                                Modifier.padding(top = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    Modifier.size(9.dp)
-                                        .graphicsLayer {
-                                            scaleX = connectedPulse
-                                            scaleY = connectedPulse
-                                        }
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (telegramConnected) TcGreen
-                                            else Color(0xFF8494A7)
-                                        )
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    if (telegramConnected) "Connected to Telegram"
-                                    else "Not connected",
-                                    color = if (telegramConnected) {
-                                        Color(0xFF3DDC84)
-                                    } else Color(0xFFA7B4C4),
-                                    fontSize = 12.5.sp, maxLines = 1,
-                                    fontWeight = FontWeight.Medium, lineHeight = 18.sp
-                                )
-                            }
                         }
-                        if (telegramConnected) {
-                            Column(horizontalAlignment = Alignment.End) {
-                                // HTML counts: bold number 16.5 white +
-                                // " files" 15 #a7b4c4, folders 15 below.
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Text(
-                                        "$shownCloudFileCount",
-                                        color = Color.White, fontSize = 16.5.sp,
-                                        fontWeight = FontWeight.Bold, lineHeight = 21.sp
-                                    )
-                                    Text(
-                                        if (cloudFileCountIsLoadedOnly) " files loaded"
-                                        else if (cloudFileCount == 1) " file" else " files",
-                                        color = Color(0xFFA7B4C4), fontSize = 15.sp,
-                                        lineHeight = 21.sp
-                                    )
-                                }
-                                Text(
-                                    "$shownFolderCount folders",
-                                    color = Color(0xFFA7B4C4), fontSize = 15.sp,
-                                    lineHeight = 20.sp
-                                )
-                            }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "Telegram Cloud", color = Color.White,
+                            fontWeight = FontWeight.SemiBold, fontSize = 15.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TeleCloudLogo(Modifier.size(30.dp), cornerRadius = 9.dp)
+                    }
+                    if (telegramConnected) {
+                        Spacer(Modifier.height(28.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                "$shownCloudFileCount", color = Color.White,
+                                fontSize = 52.sp, lineHeight = 52.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (cloudFileCount == 1) "file" else "files",
+                                color = Color(0xFFB8BDC4), fontSize = 16.sp,
+                                modifier = Modifier.padding(bottom = 7.dp)
+                            )
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "in $shownFolderCount folders · tap for overview",
+                            color = Color(0xFF9BA1A8), fontSize = 14.sp
+                        )
                     }
                     if (!telegramConnected) {
                         Spacer(Modifier.height(16.dp))
@@ -618,73 +653,40 @@ fun CloudFoldersScreen(
                     Spacer(Modifier.height(12.dp))
                     if (telegramConnected) {
                         Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                            Box(
-                                Modifier.weight(1f).height(52.dp)
-                                    .tcGlassSurface(
-                                        CircleShape, strong = true,
-                                        fillColors = listOf(
-                                            Color.White.copy(alpha = 0.86f),
-                                            Color.White.copy(alpha = 0.66f)
-                                        ),
-                                        borderColor = Color.White.copy(alpha = 0.72f)
-                                    )
-                                    .tcMagneticPress()
-                                    .pressScaleClick(onClick = { onUpload(currentFolder) }),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.FileUpload, null,
-                                        tint = TcInkNow, modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "Upload", color = TcInkNow, fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                            listOf(
+                                Triple(Icons.Default.FileUpload, "Upload", 0),
+                                Triple(Icons.Default.CreateNewFolder, "Folder", 1),
+                                Triple(Icons.Default.Refresh, "Sync", 2)
+                            ).forEach { (icon, label, action) ->
+                                Box(
+                                    Modifier.weight(1f).height(76.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(Color(0xFF232323))
+                                        .tcMagneticPress()
+                                        .pressScaleClick(onClick = {
+                                            when (action) {
+                                                0 -> onUpload(currentFolder)
+                                                1 -> showCreate = true
+                                                else -> {
+                                                    homeRefreshTurns++
+                                                    onRefresh()
+                                                    TcToaster.show("Syncing cloud")
+                                                }
+                                            }
+                                        }),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            icon, null, tint = Color.White,
+                                            modifier = Modifier.size(23.dp).graphicsLayer {
+                                                if (action == 2) rotationZ = homeRefreshRotation
+                                            }
+                                        )
+                                        Spacer(Modifier.height(7.dp))
+                                        Text(label, color = Color.White, fontSize = 14.sp)
+                                    }
                                 }
-                            }
-                            Box(
-                                Modifier.weight(1f).height(52.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f))
-                                    .border(
-                                        1.dp, Color.White.copy(alpha = 0.22f),
-                                        CircleShape
-                                    )
-                                    .pressScaleClick(onClick = { showCreate = true }),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.FolderOpen, null,
-                                        tint = Color.White, modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "Folder", color = Color.White, fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                            Box(
-                                Modifier.size(44.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.13f))
-                                    .border(
-                                        1.dp, Color.White.copy(alpha = 0.18f),
-                                        CircleShape
-                                    )
-                                    .graphicsLayer { rotationZ = homeRefreshRotation }
-                                    .pressScaleClick(onClick = {
-                                        homeRefreshTurns++
-                                        onRefresh()
-                                        TcToaster.show("Refreshing cloud")
-                                    }),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh, "Refresh cloud",
-                                    tint = Color.White, modifier = Modifier.size(22.dp)
-                                )
                             }
                         }
                     } else {
@@ -1136,12 +1138,12 @@ fun CloudFoldersScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "${visible.size}", color = TcFaintNow, fontSize = 14.sp,
+                        "${visible.size + telegramFolders.size}", color = TcFaintNow, fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp,
                         modifier = Modifier.alignByBaseline()
                     )
                 }
-                if (visible.isEmpty()) {
+                if (visible.isEmpty() && telegramFolders.isEmpty()) {
                     EmptyState(
                         Icons.Default.FolderOpen, "No folders yet",
                         "Create a folder, or upload a file and TeleCloud will start one for you."
@@ -1192,6 +1194,32 @@ fun CloudFoldersScreen(
                             )
                             }
                         }
+                        telegramFolders.forEachIndexed { index, chat ->
+                            HomeRise("homeChat-${chat.chatId}", 3 + visible.size + index) {
+                                TelegramChatFolderCard(
+                                    chat, Modifier.width(142.dp)
+                                ) { onOpenTelegramChat(chat) }
+                            }
+                        }
+                        HomeRise("homeNewFolder", 3 + visible.size + telegramFolders.size) {
+                            Column(
+                                Modifier.width(142.dp).heightIn(min = 132.dp)
+                                    .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
+                                    .pressScaleClick(onClick = { showCreate = true })
+                                    .padding(15.dp)
+                            ) {
+                                Box(
+                                    Modifier.size(44.dp).clip(CircleShape)
+                                        .background(TcSegmentTrackNow),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Add, "New folder", tint = TcInkNow)
+                                }
+                                Spacer(Modifier.height(18.dp))
+                                Text("New folder", fontSize = 17.5.sp, color = TcInkNow)
+                                Text("Group or channel", color = TcMutedNow, fontSize = 14.sp)
+                            }
+                        }
                     }
                 }
                 }
@@ -1221,7 +1249,7 @@ fun CloudFoldersScreen(
                                 Box(Modifier.size(9.dp).clip(CircleShape).background(TcGreen))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "AES-256 encrypted · PIN protected",
+                                    "End-to-end encrypted · PIN protected",
                                     color = TcMutedNow, fontSize = 12.sp
                                 )
                             }
@@ -1337,7 +1365,7 @@ fun CloudFoldersScreen(
             confirmLabel = "Create",
             initialCategory = preselectedCategory.name.lowercase(),
             onDismiss = { showCreate = false },
-            onConfirm = { name, color, pickedCategory ->
+            onConfirm = { name, color, pickedCategory, chatKind ->
                 // The picked (or inherited) category is stored on the
                 // folder. TelegramStorage reads it back and creates
                 // the folder topic inside that category group, so the
@@ -1350,14 +1378,37 @@ fun CloudFoldersScreen(
                     name = name,
                     colorArgb = color,
                     parentId = currentParentId,
-                    category = chosenCategory
+                    category = chosenCategory,
+                    chatKind = chatKind
                 )
                 update(folders + folder)
                 showCreate = false
                 val category = StorageRouting
                     .categoryForFolderContext(chosenCategory)
                 val groupTitle = category?.roomTitle
-                if (telegramConnected && category != null) {
+                if (telegramConnected && chatKind != "topic") {
+                    TelegramStorage.get(context).createUserGroupOrChannel(
+                        folder.name, chatKind == "channel", category
+                    ) { result ->
+                        when (result) {
+                            is StorageResult.Success -> {
+                                val latest = CloudFolderStore(context).load()
+                                update(latest.map {
+                                    if (it.id == folder.id) it.copy(
+                                        telegramChatId = result.value
+                                    ) else it
+                                })
+                                TcToaster.show(
+                                    if (chatKind == "channel")
+                                        "Channel created with TeleCloud logo."
+                                    else "Group created with TeleCloud logo."
+                                )
+                            }
+                            is StorageResult.Failure ->
+                                TcToaster.show(result.message)
+                        }
+                    }
+                } else if (telegramConnected && category != null) {
                     // Create (or adopt) the topic now, with this
                     // folder's colour, instead of leaving the folder
                     // topic-less until setup or first upload. Setup is
@@ -1392,7 +1443,7 @@ else
             initialColor = folder.colorArgb,
             confirmLabel = "Save",
             onDismiss = { editing = null },
-            onConfirm = { name, color, _ ->
+            onConfirm = { name, color, _, _ ->
                 update(folders.map { if (it.id == folder.id) it.copy(name = name, colorArgb = color) else it })
                 editing = null
                 if (telegramConnected) {
@@ -1653,6 +1704,8 @@ private fun FolderCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     showMenu: Boolean = true,
+    photoPath: String = "",
+    photoFileId: Int = 0,
     onOpen: () -> Unit,
     onToggleStar: () -> Unit,
     onEdit: () -> Unit,
@@ -1698,12 +1751,22 @@ private fun FolderCard(
             ).padding(15.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                // HTML folder glyph path in a 44 box; tint keeps the
-                // folder's own colour (Rafsan rule), ink by default.
-                TcFolderGlyph, null, tint = folderDisplayColor(folder.colorArgb),
-                modifier = Modifier.size(44.dp)
-            )
+            if (photoPath.isNotBlank() || photoFileId != 0) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .background(folderDisplayColor(folder.colorArgb)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TelegramPhotoOrInitial(
+                        photoPath, photoFileId, folder.name, Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Icon(
+                    TcFolderGlyph, null, tint = if (folder.colorArgb == TeleCloudFolderPalette[0]) Color(0xFF4A8DFF) else folderDisplayColor(folder.colorArgb),
+                    modifier = Modifier.size(44.dp)
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (folder.starred && showMenu) {
                 // Liquid star: floods in with a soft pop when the
@@ -1745,6 +1808,58 @@ private fun FolderCard(
             letterSpacing = (-0.15).sp
         )
     }
+}
+
+@Composable
+internal fun TelegramPhotoOrInitial(
+    photoPath: String, photoFileId: Int, name: String, modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var path by remember(photoPath, photoFileId) { mutableStateOf(photoPath) }
+    LaunchedEffect(photoFileId) {
+        if (path.isBlank() && photoFileId != 0) {
+            TelegramClientHub.get(context).downloadThumbnail(photoFileId) {
+                if (it.isNotBlank()) path = it
+            }
+        }
+    }
+    val bitmap = remember(path) {
+        if (path.isBlank()) null else try {
+            BitmapFactory.decodeFile(path)?.asImageBitmap()
+        } catch (_: Exception) { null }
+    }
+    if (bitmap != null) {
+        Image(bitmap, name, modifier, contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                name.trim().firstOrNull()?.uppercase() ?: "T",
+                color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TelegramChatFolderCard(
+    chat: TelegramCloudFolder, modifier: Modifier = Modifier,
+    onOpen: () -> Unit
+) {
+    val color = TeleCloudFolderPalette[
+        (chat.chatId.hashCode() and Int.MAX_VALUE) % TeleCloudFolderPalette.size
+    ]
+    FolderCard(
+        folder = TeleCloudFolder("chat-${chat.chatId}", chat.title, color),
+        childCount = 0, modifier = modifier,
+        subtitle = when {
+            chat.fileCount < 0 -> "${chat.kind} · Syncing\u2026"
+            chat.fileCount == 1 -> "${chat.kind} · 1 file"
+            else -> "${chat.kind} · ${chat.fileCount} files"
+        },
+        showMenu = false, photoPath = chat.photoPath,
+        photoFileId = chat.photoFileId, onOpen = onOpen,
+        onToggleStar = {}, onEdit = {}, onMove = {}, onDelete = {}
+    )
 }
 
 /**
@@ -1951,10 +2066,11 @@ internal fun FolderEditDialog(
     // Pre-selected category for a new folder. Null hides the selector
     // (editing a folder, or a subfolder inheriting its parent one).
     initialCategory: String? = null,
-    onConfirm: (String, Long, String?) -> Unit
+    onConfirm: (String, Long, String?, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
     var color by remember { mutableStateOf(initialColor) }
+    var chatKind by remember { mutableStateOf("topic") }
     var category by remember {
         mutableStateOf(
             initialCategory ?: if (confirmLabel == "Create") "photos" else null
@@ -1980,6 +2096,32 @@ internal fun FolderEditDialog(
                     label = { Text("Folder name") },
                     placeholder = { Text("Folder name") }
                 )
+                if (confirmLabel == "Create") {
+                    Spacer(Modifier.height(16.dp))
+                    Text("Create as", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "topic" to "Folder topic",
+                            "group" to "Create group",
+                            "channel" to "Create channel"
+                        ).forEach { (kind, label) ->
+                            val selected = chatKind == kind
+                            Box(
+                                Modifier.clip(CircleShape)
+                                    .background(if (selected) TcSelectedNow else TcSegmentTrackNow)
+                                    .clickable { chatKind = kind }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    label, fontSize = 12.sp,
+                                    color = if (selected) TcSelectedFgNow else TcInkNow,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
                 if (category != null) {
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -2013,7 +2155,7 @@ internal fun FolderEditDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(name.trim(), color, category) },
+                onClick = { onConfirm(name.trim(), color, category, chatKind) },
                 enabled = name.isNotBlank()
             ) { Text(confirmLabel) }
         },

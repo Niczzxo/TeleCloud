@@ -9,7 +9,19 @@ import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-data class TelegramCloudFolder(val chatId: Long, val title: String, val kind: String = "Private folder")
+data class TelegramCloudFolder(
+    val chatId: Long, val title: String, val kind: String = "Private folder",
+    val fileCount: Int = -1, val photoPath: String = "",
+    val photoFileId: Int = 0, val isCreator: Boolean = false
+)
+
+/** Only groups/channels the signed-in user created are shown. */
+object OwnTelegramChats {
+    fun include(kind: String?, isCreator: Boolean): Boolean =
+        (kind == "Group" || kind == "Channel") && isCreator
+    fun totalFiles(folders: List<TelegramCloudFolder>): Int =
+        folders.sumOf { it.fileCount.coerceAtLeast(0) }
+}
 
 data class TelegramAuthUiState(
     val stage: Stage = Stage.IDLE,
@@ -19,7 +31,10 @@ data class TelegramAuthUiState(
     val cloudLoading: Boolean = false,
     val canLoadMore: Boolean = false,
     val folders: List<TelegramCloudFolder> = emptyList(),
-    val activeFolderId: Long? = null
+    val activeFolderId: Long? = null,
+    val username: String = "",
+    val profilePhotoPath: String = "",
+    val profileBio: String = ""
 ) {
     enum class Stage {
         IDLE, CONNECTING, SENDING_CODE, WAITING_FOR_CODE, CHECKING_CODE,
@@ -88,6 +103,10 @@ class TelegramClientManager(
     @Volatile private var activeCloudChatId: Long = 0L
     @Volatile private var activeFolderId: Long? = null
     @Volatile private var knownFolders: List<TelegramCloudFolder> = emptyList()
+    @Volatile private var profileName: String = ""
+    @Volatile private var profileUsername: String = ""
+    @Volatile private var profilePhotoPath: String = ""
+    @Volatile private var profileBio: String = ""
     private val folderPrefs = appContext.getSharedPreferences("telegram_cloud_folders", Context.MODE_PRIVATE)
     @Volatile private var latestCloudFiles: List<TelegramCloudFile> = emptyList()
     /** True once TDLib reports the account is signed in and ready. */
@@ -151,7 +170,11 @@ class TelegramClientManager(
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optLong("chatId", 0L)
                 val title = item.optString("title", "").trim()
-                if (id == 0L || title.isBlank()) null else TelegramCloudFolder(id, title, item.optString("kind", "Private folder"))
+                if (id == 0L || title.isBlank()) null else TelegramCloudFolder(
+                    id, title, item.optString("kind", "Private folder"),
+                    item.optInt("fileCount", -1), item.optString("photoPath", ""),
+                    item.optInt("photoFileId", 0), item.optBoolean("isCreator", false)
+                )
             }
         } catch (_: Exception) { emptyList() }
     }
@@ -159,7 +182,9 @@ class TelegramClientManager(
     private fun persistFolders() {
         val array = org.json.JSONArray()
         knownFolders.forEach { folder ->
-            array.put(org.json.JSONObject().put("chatId", folder.chatId).put("title", folder.title).put("kind", folder.kind))
+            array.put(org.json.JSONObject().put("chatId", folder.chatId).put("title", folder.title).put("kind", folder.kind)
+                .put("fileCount", folder.fileCount).put("photoPath", folder.photoPath)
+                .put("photoFileId", folder.photoFileId).put("isCreator", folder.isCreator))
         }
         folderPrefs.edit().putString("folders", array.toString()).apply()
     }
@@ -167,7 +192,12 @@ class TelegramClientManager(
     @Volatile private var canLoadMoreSavedMessages: Boolean = false
 
     private fun publish(state: TelegramAuthUiState) {
-        val enriched = state.copy(folders = knownFolders, activeFolderId = activeFolderId)
+        val enriched = state.copy(
+            folders = knownFolders, activeFolderId = activeFolderId,
+            displayName = state.displayName.ifBlank { profileName },
+            username = profileUsername, profilePhotoPath = profilePhotoPath,
+            profileBio = profileBio
+        )
         mainHandler.post { onStateChanged(enriched) }
     }
 
@@ -222,6 +252,12 @@ class TelegramClientManager(
                 is TdApi.UpdateFile -> updateCloudFile(update.file)
                 is TdApi.UpdateChatFolders ->
                     chatFolderInfos = update.chatFolders.toList()
+                is TdApi.UpdateUser ->
+                    if (update.user.id == currentUserId) updateProfile(update.user)
+                is TdApi.UpdateUserFullInfo ->
+                    if (update.userId == currentUserId) {
+                        profileBio = update.userFullInfo.bio?.text ?: ""
+                    }
             }
             externalUpdateListeners.forEach { listener ->
                 try { listener(update) } catch (_: Throwable) { }
@@ -272,9 +308,10 @@ class TelegramClientManager(
                 isAuthorized = true
                 client?.send(TdApi.GetMe()) { result ->
                     if (result is TdApi.User) {
-                        val name = listOf(result.firstName, result.lastName).filter { it.isNotBlank() }.joinToString(" ")
-                        publish(TelegramAuthUiState(TelegramAuthUiState.Stage.AUTHORIZED, "Telegram account connected successfully.", name))
                         currentUserId = result.id
+                        updateProfile(result)
+                        val name = profileName
+                        publish(TelegramAuthUiState(TelegramAuthUiState.Stage.AUTHORIZED, "Telegram account connected successfully.", name))
                         openSavedMessages(result.id)
                         refreshAccountGroupsAndChannels(result.id)
                     } else {
@@ -299,6 +336,35 @@ class TelegramClientManager(
         }
     }
 
+    private fun updateProfile(user: TdApi.User) {
+        profileName = listOf(user.firstName, user.lastName)
+            .filter { it.isNotBlank() }.joinToString(" ")
+        profileUsername = user.usernames?.activeUsernames?.firstOrNull() ?: ""
+        val photo = user.profilePhoto?.big ?: user.profilePhoto?.small
+        val localPath = photo?.local?.path ?: ""
+        if (photo?.local?.isDownloadingCompleted == true && localPath.isNotBlank()) {
+            profilePhotoPath = localPath
+        } else if (photo != null && photo.id != 0) {
+            // Cache the real Telegram profile photo; initial remains
+            // the fallback until the download finishes.
+            client?.send(TdApi.DownloadFile(photo.id, 16, 0L, 0L, true)) { result ->
+                val file = result as? TdApi.File
+                if (file?.local?.isDownloadingCompleted == true) {
+                    profilePhotoPath = file.local.path ?: ""
+                    publish(TelegramAuthUiState(
+                        TelegramAuthUiState.Stage.AUTHORIZED,
+                        "Telegram account connected successfully.", profileName,
+                        cloudFiles = latestCloudFiles
+                    ))
+                }
+            }
+        }
+        client?.send(TdApi.GetUserFullInfo(user.id)) { result ->
+            val info = result as? TdApi.UserFullInfo
+            if (info != null) profileBio = info.bio?.text ?: ""
+        }
+    }
+
     /**
      * Finds the account's pre-existing groups and channels for the
      * linked-chats list. Main, archived and every chat-folder list
@@ -307,9 +373,10 @@ class TelegramClientManager(
      * reinstall the local database is empty, and the old single
      * GetChats(1000) with no paging saw only whatever happened to
      * be loaded, so existing groups/channels (and their data)
-     * were missing. Every group/channel the account belongs to
-     * is listed, not only ones it created; TeleCloud's own rooms
-     * are filtered out by the UI.
+     * were missing. Only groups/channels the signed-in user
+     * created are listed (ChatMemberStatusCreator proof); other
+     * people's chats/channels are excluded. TeleCloud's own rooms
+     * are creator groups too and are separated by the UI.
      */
     fun refreshAccountGroupsAndChannels(userId: Long = currentUserId) {
         val activeClient = client ?: return
@@ -345,7 +412,7 @@ class TelegramClientManager(
                     persistFolders()
                     publish(TelegramAuthUiState(
                         TelegramAuthUiState.Stage.AUTHORIZED,
-                        "Synced ${found.size} groups/channels from your account.",
+                        "Synced ${found.size} groups/channels you created.",
                         cloudFiles = latestCloudFiles
                     ))
                 }
@@ -358,10 +425,47 @@ class TelegramClientManager(
                         is TdApi.ChatTypeSupergroup -> if (type.isChannel) "Channel" else "Group"
                         else -> null
                     }
-                    if (chat != null && kind != null) {
-                        found.add(TelegramCloudFolder(chat.id, chat.title, kind))
+                    if (chat == null || kind == null) {
+                        completed(); return@send
                     }
-                    completed()
+                    activeClient.send(
+                        TdApi.GetChatMember(chat.id, TdApi.MessageSenderUser(userId))
+                    ) { memberResult ->
+                        val member = memberResult as? TdApi.ChatMember
+                        val creator = member?.status is TdApi.ChatMemberStatusCreator
+                        if (!OwnTelegramChats.include(kind, creator)) {
+                            completed(); return@send
+                        }
+                        val photo = chat.photo?.small
+                        val base = TelegramCloudFolder(
+                            chat.id, chat.title, kind,
+                            photoPath = if (photo?.local?.isDownloadingCompleted == true) {
+                                photo.local.path ?: ""
+                            } else "",
+                            photoFileId = photo?.id ?: 0,
+                            isCreator = true
+                        )
+                        val counts = TdApi.GetChatMessageCounts().apply {
+                            this.chatId = chat.id
+                            topicId = null
+                            filters = arrayOf(
+                                TdApi.SearchMessagesFilterPhoto(),
+                                TdApi.SearchMessagesFilterVideo(),
+                                TdApi.SearchMessagesFilterDocument(),
+                                TdApi.SearchMessagesFilterAudio(),
+                                TdApi.SearchMessagesFilterAnimation(),
+                                TdApi.SearchMessagesFilterVoiceNote(),
+                                TdApi.SearchMessagesFilterVideoNote()
+                            )
+                            returnLocal = false
+                        }
+                        activeClient.send(counts) { countResult ->
+                            val total = (countResult as? TdApi.ChatMessageCounts)
+                                ?.counts?.sum() ?: -1
+                            found.add(base.copy(fileCount = total))
+                            completed()
+                        }
+                    }
                 }
             }
         }

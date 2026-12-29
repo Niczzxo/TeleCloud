@@ -42,6 +42,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import android.content.BroadcastReceiver
+import android.content.pm.ServiceInfo
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -137,6 +140,24 @@ class AutoSyncStore(context: Context) {
     var paused: Boolean
         get() = prefs.getBoolean("paused", false)
         set(value) { prefs.edit().putBoolean("paused", value).commit() }
+    var backupPhotos: Boolean
+        get() = prefs.getBoolean("backup_photos", true)
+        set(value) { prefs.edit().putBoolean("backup_photos", value).commit() }
+    var backupVideos: Boolean
+        get() = prefs.getBoolean("backup_videos", true)
+        set(value) { prefs.edit().putBoolean("backup_videos", value).commit() }
+    var backupMusic: Boolean
+        get() = prefs.getBoolean("backup_music", true)
+        set(value) { prefs.edit().putBoolean("backup_music", value).commit() }
+    /** Empty = all device folders; non-empty = only these buckets. */
+    var selectedFolders: Set<String>
+        get() = prefs.getStringSet("backup_folders", emptySet()).orEmpty()
+        set(value) { prefs.edit().putStringSet("backup_folders", value).commit() }
+    fun categoryEnabled(kind: MediaKind): Boolean = when (kind) {
+        MediaKind.PHOTO -> backupPhotos
+        MediaKind.VIDEO -> backupVideos
+        MediaKind.AUDIO -> backupMusic
+    }
 
     /** The selected one of the three backup options, persisted. */
     var mode: BackupMode
@@ -293,7 +314,40 @@ class AutoSyncStore(context: Context) {
 
 enum class MediaKind(val keyPrefix: String, val singular: String, val plural: String) {
     PHOTO("i", "photo", "photos"),
-    VIDEO("v", "video", "videos")
+    VIDEO("v", "video", "videos"),
+    AUDIO("a", "song", "songs")
+}
+
+class AutoSyncBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
+            intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        ) ensureAutoSyncRunning(context)
+    }
+}
+
+/** Device media folders (buckets) available for backup selection. */
+fun autoSyncDeviceFolders(context: Context): List<String> {
+    val names = sortedSetOf<String>()
+    listOf(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    ).forEach { collection ->
+        try {
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+                }
+            }
+        } catch (_: Exception) { }
+    }
+    return names.toList()
 }
 
 object AutoSyncScheduler {
@@ -655,6 +709,9 @@ fun autoSyncContentObserver(context: Context): ContentObserver {
         appContext.contentResolver.registerContentObserver(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer
         )
+        appContext.contentResolver.registerContentObserver(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer
+        )
     } catch (_: Exception) { }
     return observer
 }
@@ -666,7 +723,8 @@ private data class PendingMedia(
     val uri: Uri,
     val size: Long,
     val dateAddedSec: Long,
-    val mimeType: String
+    val mimeType: String,
+    val bucket: String = ""
 ) {
     val key: String get() = "${kind.keyPrefix}:$id"
 }
@@ -682,18 +740,20 @@ private fun queryPending(
     kind: MediaKind,
     limit: Int
 ): List<PendingMedia> {
+    if (!store.categoryEnabled(kind)) return emptyList()
     val done = store.uploadedKeys() + store.tooLargeKeys()
-    val collection = if (kind == MediaKind.PHOTO) {
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-    } else {
-        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    val collection = when (kind) {
+        MediaKind.PHOTO -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        MediaKind.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     }
     val projection = arrayOf(
         MediaStore.MediaColumns._ID,
         MediaStore.MediaColumns.DISPLAY_NAME,
         MediaStore.MediaColumns.SIZE,
         MediaStore.MediaColumns.DATE_ADDED,
-        MediaStore.MediaColumns.MIME_TYPE
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
     )
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
@@ -721,9 +781,14 @@ private fun queryPending(
             val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
             val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val bucketIdx = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             while (cursor.moveToNext() && result.size < limit) {
                 val id = cursor.getLong(idIdx)
                 if ("${kind.keyPrefix}:$id" in done) continue
+                val bucket = if (bucketIdx >= 0) cursor.getString(bucketIdx) ?: "" else ""
+                if (store.selectedFolders.isNotEmpty() &&
+                    bucket !in store.selectedFolders
+                ) continue
                 val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
                     ?.takeIf { it.isNotBlank() }
                     ?: if (kind == MediaKind.PHOTO) "photo_$id.jpg" else "video_$id.mp4"
@@ -735,7 +800,12 @@ private fun queryPending(
                         dateAddedSec = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L,
                         mimeType = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null)
                             ?.takeIf { it.isNotBlank() }
-                            ?: if (kind == MediaKind.PHOTO) "image/jpeg" else "video/mp4"
+                            ?: when (kind) {
+                                MediaKind.PHOTO -> "image/jpeg"
+                                MediaKind.VIDEO -> "video/mp4"
+                                MediaKind.AUDIO -> "audio/mpeg"
+                            },
+                        bucket = bucket
                     )
                 )
             }
@@ -750,6 +820,8 @@ data class AutoSyncCounts(
     val videoPending: Int?,
     val photoBackedUp: Int,
     val videoBackedUp: Int,
+    val audioPending: Int? = null,
+    val audioBackedUp: Int = 0,
     /** True when a pending count hit the scan cap and may be higher. */
     val pendingCapped: Boolean
 )
@@ -765,18 +837,23 @@ fun autoSyncCounts(context: Context): AutoSyncCounts {
     val videos = if (access.videoAccess) {
         queryPending(context, store, MediaKind.VIDEO, COUNT_LIMIT).size
     } else null
+    val audios = if (access.audioAccess) {
+        queryPending(context, store, MediaKind.AUDIO, COUNT_LIMIT).size
+    } else null
     return AutoSyncCounts(
         photoPending = photos,
         videoPending = videos,
         photoBackedUp = store.uploadedCount(MediaKind.PHOTO),
         videoBackedUp = store.uploadedCount(MediaKind.VIDEO),
+        audioPending = audios,
+        audioBackedUp = store.uploadedCount(MediaKind.AUDIO),
         pendingCapped = photos == COUNT_LIMIT || videos == COUNT_LIMIT
     )
 }
 
 fun autoSyncPendingCount(context: Context): Int {
     val counts = autoSyncCounts(context)
-    return (counts.photoPending ?: 0) + (counts.videoPending ?: 0)
+    return (counts.photoPending ?: 0) + (counts.videoPending ?: 0) + (counts.audioPending ?: 0)
 }
 
 /** Permission state per kind, including Android 14+ partial access. */
@@ -784,11 +861,13 @@ data class MediaAccess(
     val photoFull: Boolean,
     val videoFull: Boolean,
     /** READ_MEDIA_VISUAL_USER_SELECTED: only user-selected media is visible. */
-    val partial: Boolean
+    val partial: Boolean,
+    val audioFull: Boolean = false
 ) {
     val photoAccess: Boolean get() = photoFull || partial
     val videoAccess: Boolean get() = videoFull || partial
-    val anyAccess: Boolean get() = photoAccess || videoAccess
+    val audioAccess: Boolean get() = audioFull
+    val anyAccess: Boolean get() = photoAccess || videoAccess || audioAccess
 }
 
 private fun hasPermission(context: Context, name: String): Boolean =
@@ -801,18 +880,20 @@ fun mediaAccess(context: Context): MediaAccess = when {
         // Declared in the manifest only if the coordinator adds
         // READ_MEDIA_VISUAL_USER_SELECTED; checking is safe either way.
         partial = Build.VERSION.SDK_INT >= 34 &&
-            hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+        audioFull = hasPermission(context, Manifest.permission.READ_MEDIA_AUDIO)
     )
     else -> {
         val storage = hasPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE)
-        MediaAccess(photoFull = storage, videoFull = storage, partial = false)
+        MediaAccess(photoFull = storage, videoFull = storage, partial = false, audioFull = storage)
     }
 }
 
 private fun permissionNameFor(kind: MediaKind): String = when {
     Build.VERSION.SDK_INT < 33 -> Manifest.permission.READ_EXTERNAL_STORAGE
     kind == MediaKind.PHOTO -> Manifest.permission.READ_MEDIA_IMAGES
-    else -> Manifest.permission.READ_MEDIA_VIDEO
+    kind == MediaKind.VIDEO -> Manifest.permission.READ_MEDIA_VIDEO
+    else -> Manifest.permission.READ_MEDIA_AUDIO
 }
 
 private fun missingPermissionNames(context: Context): List<String> {
@@ -820,6 +901,7 @@ private fun missingPermissionNames(context: Context): List<String> {
     val names = mutableListOf<String>()
     if (!access.photoFull) names.add(permissionNameFor(MediaKind.PHOTO))
     if (!access.videoFull) names.add(permissionNameFor(MediaKind.VIDEO))
+    if (!access.audioFull) names.add(permissionNameFor(MediaKind.AUDIO))
     return names.distinct()
 }
 
@@ -845,7 +927,20 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private class TooLargeException(val actualSize: Long) : Exception()
 
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        ensureChannel()
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("TeleCloud backup")
+            .setContentText("Backing up selected photos, videos and music")
+            .setOngoing(true).setContentIntent(openAppIntent()).build()
+        return if (Build.VERSION.SDK_INT >= 29) {
+            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else ForegroundInfo(NOTIFICATION_ID, notification)
+    }
+
     override suspend fun doWork(): Result {
+        try { setForeground(getForegroundInfo()) } catch (_: Exception) { }
         // Periodic and one-time work have different unique names and
         // could otherwise run at the same time and upload the same
         // file twice. One run at a time; the other retries later.
@@ -971,9 +1066,14 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 queryPending(applicationContext, store, MediaKind.VIDEO, VIDEO_BATCH)
             }
         } else emptyList()
-        val pending = (pendingPhotos + pendingVideos)
+        val pendingAudio = if (access.audioAccess) {
+            withContext(Dispatchers.IO) {
+                queryPending(applicationContext, store, MediaKind.AUDIO, PHOTO_BATCH)
+            }
+        } else emptyList()
+        val pending = (pendingPhotos + pendingVideos + pendingAudio)
             .sortedWith(compareBy({ it.dateAddedSec }, { it.kind.ordinal }, { it.id }))
-        val hasMore = pendingPhotos.size >= PHOTO_BATCH || pendingVideos.size >= VIDEO_BATCH
+        val hasMore = pendingPhotos.size >= PHOTO_BATCH || pendingVideos.size >= VIDEO_BATCH || pendingAudio.size >= PHOTO_BATCH
 
         if (pending.isEmpty()) {
             store.lastSyncMs = System.currentTimeMillis()
@@ -998,6 +1098,7 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val tooLargeDetails = store.tooLargeDetails().toMutableList()
         var uploadedPhotos = 0
         var uploadedVideos = 0
+        var uploadedAudio = 0
         var failed = 0
         var tooLargeThisRun = 0
         var skippedDuplicates = 0
@@ -1054,7 +1155,7 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         UploadOutcome.Success -> {
                             uploadedKeys.add(media.key)
                             uploadedHashes.add(hash)
-                            if (media.kind == MediaKind.PHOTO) uploadedPhotos++ else uploadedVideos++
+                            when (media.kind) { MediaKind.PHOTO -> uploadedPhotos++; MediaKind.VIDEO -> uploadedVideos++; MediaKind.AUDIO -> uploadedAudio++ }
                         }
                         is UploadOutcome.Failed -> {
                             failed++
@@ -1096,11 +1197,12 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         store.lastSyncMs = System.currentTimeMillis()
         store.failedCount = failed
         store.lastFailures = failures.take(20)
-        val uploaded = uploadedPhotos + uploadedVideos
+        val uploaded = uploadedPhotos + uploadedVideos + uploadedAudio
         store.lastStatus = buildString {
             if (uploaded > 0) {
-                append("Synced ${countLabel(uploadedPhotos, MediaKind.PHOTO)} and " +
-                    "${countLabel(uploadedVideos, MediaKind.VIDEO)} to $targetLabel")
+                append("Synced ${countLabel(uploadedPhotos, MediaKind.PHOTO)}, " +
+                    "${countLabel(uploadedVideos, MediaKind.VIDEO)} and " +
+                    "${countLabel(uploadedAudio, MediaKind.AUDIO)} to $targetLabel")
             } else if (skippedDuplicates > 0) {
                 append("No new uploads to $targetLabel")
             } else {
@@ -1181,10 +1283,10 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
     ): UploadOutcome {
         val upload: suspend () -> UploadOutcome = {
             suspendCancellableCoroutine<UploadOutcome> { continuation ->
-                storage.uploadToAllBackup(
+                storage.uploadAutoBackup(
                     listOf(UploadItem(file.absolutePath, media.name, media.mimeType)),
                     deleteSourcesAfterUpload = true,
-                    waitForUploadComplete = media.kind == MediaKind.VIDEO,
+                    waitForUploadComplete = media.kind != MediaKind.PHOTO,
                     onProgress = { progress ->
                         if (progress.percent in 0..100) onPercent(progress.percent)
                     }
@@ -1205,7 +1307,7 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
         }
-        return if (media.kind == MediaKind.VIDEO) {
+        return if (media.kind != MediaKind.PHOTO) {
             // A stuck upload must not hold the worker forever. On timeout
             // the message may still complete inside TDLib, so the failure
             // text warns about a possible duplicate on retry.
@@ -1223,10 +1325,10 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         media: PendingMedia,
         onCopyPercent: (Int) -> Unit
     ): Pair<File, String> {
-        val fallback = if (media.kind == MediaKind.PHOTO) {
-            "photo_${media.id}.jpg"
-        } else {
-            "video_${media.id}.mp4"
+        val fallback = when (media.kind) {
+            MediaKind.PHOTO -> "photo_${media.id}.jpg"
+            MediaKind.VIDEO -> "video_${media.id}.mp4"
+            MediaKind.AUDIO -> "audio_${media.id}.mp3"
         }
         val safeName = media.name.substringAfterLast('/').substringAfterLast('\\')
             .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: fallback
@@ -1401,6 +1503,11 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
     var enabled by remember { mutableStateOf(store.enabled) }
     var paused by remember { mutableStateOf(store.paused) }
     var mode by remember { mutableStateOf(store.mode) }
+    var backupPhotos by remember { mutableStateOf(store.backupPhotos) }
+    var backupVideos by remember { mutableStateOf(store.backupVideos) }
+    var backupMusic by remember { mutableStateOf(store.backupMusic) }
+    var selectedFolders by remember { mutableStateOf(store.selectedFolders) }
+    var deviceFolders by remember { mutableStateOf<List<String>>(emptyList()) }
     var lastSyncMs by remember { mutableLongStateOf(store.lastSyncMs) }
     var failedCount by remember { mutableIntStateOf(store.failedCount) }
     var lastStatus by remember { mutableStateOf(store.lastStatus) }
@@ -1463,11 +1570,12 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
         // kept backlog is never hidden.
         scope.launch {
             counts = withContext(Dispatchers.IO) { autoSyncCounts(context) }
+            deviceFolders = withContext(Dispatchers.IO) { autoSyncDeviceFolders(context) }
         }
         // Self-heal while the card is open: on, able to run, files
         // pending and nothing uploading means a run should be queued.
         val pendingTotal = counts?.let {
-            (it.photoPending ?: 0) + (it.videoPending ?: 0)
+            (it.photoPending ?: 0) + (it.videoPending ?: 0) + (it.audioPending ?: 0)
         } ?: 0
         val now = System.currentTimeMillis()
         if (store.enabled && !store.paused && waitingReason == null &&
@@ -1579,7 +1687,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
     }
 
     val pendingTotal = counts?.let {
-        (it.photoPending ?: 0) + (it.videoPending ?: 0)
+        (it.photoPending ?: 0) + (it.videoPending ?: 0) + (it.audioPending ?: 0)
     }
     val statusLine = when {
         currentLine.isNotBlank() && enabled && !paused -> currentLine
@@ -1663,6 +1771,15 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
 
             Spacer(Modifier.height(12.dp))
             Text(statusLine, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+            counts?.let { c ->
+                val done = c.photoBackedUp + c.videoBackedUp + c.audioBackedUp
+                val pending = (c.photoPending ?: 0) + (c.videoPending ?: 0) +
+                    (c.audioPending ?: 0)
+                Text(
+                    "Selected total ${done + pending} · Done $done · Pending $pending",
+                    color = TcMutedNow, fontSize = 12.sp
+                )
+            }
             if (currentLine.isNotBlank() && (!enabled || paused)) {
                 Text(
                     "Current file: $currentLine. It will finish, then " +
@@ -1787,6 +1904,52 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     setupMessage, color = TcMutedNow, fontSize = 13.sp,
                     lineHeight = 18.sp, maxLines = 2
                 )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("Auto upload", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(
+                "Selected only. Other files upload manually.",
+                color = TcMutedNow, fontSize = 12.sp
+            )
+            listOf(
+                Triple("Photos", backupPhotos, 0),
+                Triple("Videos", backupVideos, 1),
+                Triple("Music", backupMusic, 2)
+            ).forEach { (label, checked, which) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), fontSize = 14.sp)
+                    Switch(checked = checked, onCheckedChange = { on ->
+                        when (which) {
+                            0 -> { backupPhotos = on; store.backupPhotos = on }
+                            1 -> { backupVideos = on; store.backupVideos = on }
+                            else -> { backupMusic = on; store.backupMusic = on }
+                        }
+                        if (on && store.enabled) AutoSyncScheduler.syncNow(context, force = false)
+                        refreshStatus()
+                    })
+                }
+            }
+            if (deviceFolders.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Folders" + if (selectedFolders.isEmpty()) " (all)" else " (${selectedFolders.size} selected)",
+                    fontWeight = FontWeight.Medium, fontSize = 14.sp
+                )
+                deviceFolders.take(12).forEach { folder ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(folder, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1)
+                        Switch(
+                            checked = folder in selectedFolders,
+                            onCheckedChange = { on ->
+                                selectedFolders = if (on) selectedFolders + folder else selectedFolders - folder
+                                store.selectedFolders = selectedFolders
+                                if (store.enabled) AutoSyncScheduler.syncNow(context, force = false)
+                                refreshStatus()
+                            }
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(14.dp))

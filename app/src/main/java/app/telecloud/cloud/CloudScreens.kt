@@ -263,7 +263,7 @@ fun CloudOverviewScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StructureTile("Linked chats", "${linkedChats.size}", Modifier.weight(1f), onOpenPeople)
+                    StructureTile("Your groups/channels", "${linkedChats.size}", Modifier.weight(1f), onOpenPeople)
                     StructureTile(
                         "In Saved Messages",
                         savedTotal?.toString()
@@ -622,7 +622,8 @@ fun CloudRootScreen(
     onRefresh: () -> Unit = {},
     onSignOut: (() -> Unit)? = null,
     onOpenPhotosBackup: (() -> Unit)? = null,
-    creationContext: String? = null
+    creationContext: String? = null,
+    onOpenTelegramChat: (TelegramCloudFolder) -> Unit = {}
 ) {
     val context = LocalContext.current
     val store = remember { CloudFolderStore(context) }
@@ -906,6 +907,21 @@ fun CloudRootScreen(
                 }
             }
 
+            if (state.folders.isNotEmpty()) {
+                OvSectionLabel("TeleCloud groups and yours")
+                state.folders.chunked(2).forEach { rowChats ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                        rowChats.forEach { chat ->
+                            TelegramChatFolderCard(chat, Modifier.weight(1f)) {
+                                onOpenTelegramChat(chat)
+                            }
+                        }
+                        if (rowChats.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(13.dp))
+                }
+            }
+
             OvSectionLabel("Saved Messages")
             WhiteCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 17.dp, vertical = 6.dp)) {
@@ -992,7 +1008,7 @@ fun CloudRootScreen(
             confirmLabel = "Create",
             initialCategory = preselectedCategory.name.lowercase(),
             onDismiss = { showCreate = false },
-            onConfirm = { name, color, pickedCategory ->
+            onConfirm = { name, color, pickedCategory, _ ->
                 val chosenCategory = pickedCategory
                     ?: preselectedCategory.name.lowercase()
                 val folder = TeleCloudFolder(

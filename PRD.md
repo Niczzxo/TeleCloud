@@ -1,0 +1,3 @@
+# TeleCloud PRD
+
+Telegram cloud file manager. Only TeleCloud name/logo changes from reference; all paid/Pro free. Core 6 forum groups Photos/Videos/Audio/Documents/Others/All Backup in TeleCloud tab, logo on every group. Own-created groups/channels only shown with real counts/history; Saved/Me kept. Home reference: greeting+Telegram name/photo, black Telegram Cloud card, Upload/Folder/Sync, blue folders+New folder. Auto backup selected Photos/Videos/Music + selected folders only, other files manual. Routes category room + All Backup sector topic (Image/Video/Audio/Document/Others) + All Backup copy. Full scan, persistent queue, hash/id dedupe, resume failed, total/done/pending UI. Create folder topic/group/channel with category+colour+logo+tab. Update popup on open.

@@ -1187,7 +1187,7 @@ object StorageRouting {
         StorageCategory.AUDIO.name to listOf("Audio"),
         StorageCategory.DOCUMENTS.name to listOf("Documents"),
         StorageCategory.OTHERS.name to listOf("Others"),
-        ALL_BACKUP_KEY to listOf("All Backup")
+        ALL_BACKUP_KEY to listOf("All Backup", "Image", "Video", "Audio", "Document", "Others")
     )
 
     /** Older name kept for callers; same one-default-topic map. */
@@ -1308,8 +1308,9 @@ object StorageRouting {
         if (categoryForFolderContext("") != null)
             failures.add("folder with no context must wait for its first upload")
         DEFAULT_TOPICS.forEach { (roomKey, topics) ->
-            if (topics.size != 1)
-                failures.add("group $roomKey must have exactly one default topic")
+            val expected = if (roomKey == ALL_BACKUP_KEY) 6 else 1
+            if (topics.size != expected)
+                failures.add("group $roomKey must have $expected default topics")
             if (defaultSectorFor(roomKey) !in topics)
                 failures.add("default topic missing for $roomKey")
             val extras = LEGACY_EXTRA_TOPICS[roomKey].orEmpty()
@@ -6381,6 +6382,180 @@ class TelegramStorage(
         )
     }
 
+    /**
+     * Auto-backup: selected media goes to its own room first
+     * (Photos/Videos/Audio/Documents/Others), then a copy to
+     * All Backup. Documents/other files are manual-only in the
+     * worker, but routing here is category-correct for any item.
+     */
+    fun uploadAutoBackup(
+        items: List<UploadItem>,
+        deleteSourcesAfterUpload: Boolean = false,
+        waitForUploadComplete: Boolean = false,
+        onProgress: (UploadProgress) -> Unit = {},
+        onComplete: (uploaded: List<UploadedFile>, failed: List<Pair<String, String>>) -> Unit
+    ) {
+        val current = layout()
+        uploadQueue(
+            items = items,
+            targetFor = { item ->
+                val category = classify(item.fileName, item.mimeType)
+                val chatId = current.roomChatIds[category] ?: 0L
+                if (chatId == 0L) null else Triple(
+                    chatId,
+                    current.sectorTopicId(category.name, StorageRouting.defaultSectorFor(category.name)),
+                    category
+                )
+            },
+            missingTargetMessage = "Category room could not be set up automatically.",
+            deleteSourcesAfterUpload = false,
+            waitForUploadComplete = waitForUploadComplete,
+            onProgress = onProgress,
+            onComplete = { uploaded, failed ->
+                if (failed.isNotEmpty() || uploaded.isEmpty()) {
+                    if (deleteSourcesAfterUpload) items.forEach {
+                        java.io.File(it.localPath).delete()
+                    }
+                    onComplete(uploaded, failed)
+                } else {
+                    // Sector topic inside All Backup, then the
+                    // All Backup copy in its default topic.
+                    val sectorFor = { item: UploadItem ->
+                        when (classify(item.fileName, item.mimeType)) {
+                            StorageCategory.PHOTOS -> "Image"
+                            StorageCategory.VIDEOS -> "Video"
+                            StorageCategory.AUDIO -> "Audio"
+                            StorageCategory.DOCUMENTS -> "Document"
+                            StorageCategory.OTHERS -> "Others"
+                        }
+                    }
+                    uploadQueue(
+                        items = items,
+                        targetFor = { item ->
+                            val chatId = current.allBackupChatId
+                            if (chatId == 0L) null else Triple(
+                                chatId,
+                                current.sectorTopicId(
+                                    StorageRouting.ALL_BACKUP_KEY, sectorFor(item)
+                                ),
+                                classify(item.fileName, item.mimeType)
+                            )
+                        },
+                        missingTargetMessage = "All Backup could not be set up automatically.",
+                        deleteSourcesAfterUpload = false,
+                        waitForUploadComplete = waitForUploadComplete,
+                        onProgress = onProgress,
+                        onComplete = { sectorUploaded, sectorFailed ->
+                            if (sectorFailed.isNotEmpty() || sectorUploaded.isEmpty()) {
+                                if (deleteSourcesAfterUpload) items.forEach {
+                                    java.io.File(it.localPath).delete()
+                                }
+                                onComplete(sectorUploaded, sectorFailed)
+                            } else {
+                                uploadToAllBackup(
+                                    items, deleteSourcesAfterUpload,
+                                    waitForUploadComplete, onProgress, onComplete
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    /** User-created folder as a real group (forum) or channel. */
+    fun createUserGroupOrChannel(
+        name: String, channel: Boolean, category: StorageCategory?,
+        callback: (StorageResult<Long>) -> Unit
+    ) {
+        val title = name.trim().take(128)
+        if (title.isBlank()) {
+            post(callback, StorageResult.Failure("Folder needs a name first.")); return
+        }
+        val description = "TeleCloud folder" +
+            (category?.let { " · ${it.roomTitle}" } ?: "")
+        fun finish(chatId: Long) {
+            ensureGroupLogo(chatId, title) {
+                addChatToTeleCloudTab(chatId) { tabResult ->
+                    when (tabResult) {
+                        is StorageResult.Success ->
+                            post(callback, StorageResult.Success(chatId))
+                        is StorageResult.Failure ->
+                            post(callback, StorageResult.Failure(tabResult.message, chatId))
+                    }
+                }
+            }
+        }
+        if (channel) {
+            // Explicit user choice only; core TeleCloud rooms never
+            // use this path and remain forum groups.
+            val create = TdApi.CreateNewSupergroupChat().apply {
+                this.title = title
+                isForum = false
+                isChannel = true
+                this.description = description
+                location = null
+                messageAutoDeleteTime = 0
+                forImport = false
+            }
+            send(create) { result, error ->
+                val chat = result as? TdApi.Chat
+                val type = chat?.type as? TdApi.ChatTypeSupergroup
+                if (chat == null || type?.isChannel != true) {
+                    post(callback, StorageResult.Failure(
+                        error ?: "Telegram did not create the channel."))
+                } else finish(chat.id)
+            }
+        } else {
+            ForumGroupCreator { function, handler ->
+                send(function) { result, error -> handler(result, error) }
+            }.create(title, description) { outcome ->
+                val chat = outcome.chat
+                if (chat == null || !outcome.verifiedForumGroup) {
+                    post(callback, StorageResult.Failure(
+                        outcome.error ?: "Telegram did not create the group."))
+                } else finish(chat.id)
+            }
+        }
+    }
+
+    private fun addChatToTeleCloudTab(
+        chatId: Long, callback: (StorageResult<Unit>) -> Unit
+    ) {
+        val folderId = layout().chatFolderId
+        if (folderId == 0) {
+            ensureStorage { result ->
+                if (layout().chatFolderId == 0) {
+                    post(callback, StorageResult.Failure(
+                        "Created, but TeleCloud tab is not ready yet."))
+                } else addChatToTeleCloudTab(chatId, callback)
+            }
+            return
+        }
+        send(TdApi.GetChatFolder().apply { chatFolderId = folderId }) { result, error ->
+            val existing = result as? TdApi.ChatFolder
+            if (existing == null) {
+                post(callback, StorageResult.Failure(error ?: "TeleCloud tab not found."))
+                return@send
+            }
+            val included = (existing.includedChatIds.toList() + chatId)
+                .distinct().toLongArray()
+            val edit = TdApi.EditChatFolder().apply {
+                chatFolderId = folderId
+                folder = chatFolderObject(existing, included, existing.pinnedChatIds)
+            }
+            send(edit) { editResult, editError ->
+                if (editResult is TdApi.ChatFolderInfo) {
+                    post(callback, StorageResult.Success(Unit))
+                } else {
+                    post(callback, StorageResult.Failure(
+                        editError ?: "Could not add to TeleCloud tab."))
+                }
+            }
+        }
+    }
+
     private fun uploadQueue(
         items: List<UploadItem>,
         targetFor: (UploadItem) -> Triple<Long, Int?, StorageCategory?>?,
@@ -7063,6 +7238,11 @@ class TelegramStorage(
         limit: Int = 100,
         callback: (StorageResult<StorageFilePage>) -> Unit
     ) {
+        val directChatId = storedFolder(folderKey)?.telegramChatId
+        if (directChatId != null && directChatId != 0L) {
+            listChatFiles(directChatId, null, fromMessageId, limit, callback)
+            return
+        }
         val mapping = folderMapping(folderKey)
         if (mapping == null) {
             if (fromMessageId != 0L) {
