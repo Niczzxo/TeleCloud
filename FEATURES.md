@@ -130,3 +130,7 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 - Bot download link: owner's own bot backend (server/telecloud_bot.py, stdlib only, BOT_TOKEN/OWNER_ID env, token never in app). App forwards file to bot + TCREG code; anyone with t.me/<bot>?start=<code> downloads from bot. Owner must create bot via BotFather and keep server running; revoke by deleting sqlite row.
 - Auto subtitle: embedded text track extraction to timed .srt; otherwise device on-device speech recognizer (Android 12+ explicit, Bangla/English, mic, language pack depends on device, accuracy varies) with manual fallback. No API, no bundled model, APK MB low.
 - Device test by Rafsan pending; not solved until he confirms on Mi 11 Lite.
+
+## v0.6.1 crash hardening
+- Owner reported v0.6.0 crash on Mi 11 Lite (no logcat; static diagnosis).
+- ML Kit auto-init provider removed; OCR/face initialize ML Kit lazily and guarded on first use. EmojiCompat startup initializer removed. largeHeap enabled. TDLib init deferred 700ms and auto-sync scheduling 1200ms after first frame. Uncaught-exception handler records last_crash.txt for diagnosis. Not device-verified until owner confirms.

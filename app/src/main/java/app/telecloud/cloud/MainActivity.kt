@@ -412,8 +412,10 @@ private fun TeleCloudApp() {
     val musicController = remember { MusicController(context.applicationContext) }
     var showSplash by remember { mutableStateOf(true) }
     val logoBitmap = remember {
-        BitmapFactory.decodeResource(context.resources, R.drawable.telecloud_logo)
-            ?.asImageBitmap()
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.telecloud_logo)
+                ?.asImageBitmap()
+        }.getOrNull()
     }
     // Tab history so Back returns to the section the user came from,
     // with its folder stack and scroll position intact.
@@ -514,6 +516,7 @@ private fun TeleCloudApp() {
         onDispose { TelegramClientHub.listener = null }
     }
     LaunchedEffect(apiId, apiHash) {
+        delay(700) // v0.6.1: let first frame/splash settle before TDLib native init
         if (apiConfigured) telegramManager.initialize(apiId, apiHash)
         else telegramAuthState.value = TelegramAuthUiState(
             TelegramAuthUiState.Stage.ERROR,
@@ -537,6 +540,7 @@ private fun TeleCloudApp() {
                 }
             }
         }
+        delay(1200)
         // Keep background photo sync scheduled across restarts.
         ensureAutoSyncRunning(context)
     }

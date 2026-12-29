@@ -169,7 +169,7 @@ fun OcrSheet(visible: Boolean, documentScanner: Boolean, onDismiss: () -> Unit) 
     fun recognize(image: InputImage) {
         busy = true
         val recognizer = try {
-            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            if (!ensureMlKit(context)) throw IllegalStateException("mlkit"); TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         } catch (e: Exception) {
             busy = false; TcLog.w("ocr_client", e)
             text = "Text recognition is not available on this phone."; return

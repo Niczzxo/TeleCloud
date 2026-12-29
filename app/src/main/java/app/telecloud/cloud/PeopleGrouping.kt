@@ -788,7 +788,7 @@ suspend fun indexPeoplePhotos(
     onProgress(0, toScan.size)
     if (toScan.isNotEmpty()) {
         val detector = try {
-            FaceDetection.getClient(
+            if (!ensureMlKit(context)) throw IllegalStateException("mlkit"); FaceDetection.getClient(
                 FaceDetectorOptions.Builder()
                     .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                     .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
