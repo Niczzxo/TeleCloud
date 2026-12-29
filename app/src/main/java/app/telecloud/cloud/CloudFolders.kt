@@ -51,6 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
@@ -387,8 +391,15 @@ fun CloudFoldersScreen(
                     }
                     Box(contentAlignment = Alignment.BottomEnd) {
                         Box(
-                            Modifier.size(44.dp).clip(CircleShape).background(TcSelectedNow)
-                                .border(2.5.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                            // HTML .circlebtn avatar: 44 circle, dark-glass
+                            // gradient, 2.5 white .9 ring, neu-dark shadow.
+                            Modifier.size(44.dp)
+                                .tcGlassSurface(
+                                    CircleShape, darkSurface = true,
+                                    fillColors = tcCurrentPalette().darkGlass,
+                                    borderColor = Color.White.copy(alpha = 0.9f),
+                                    gradientAngleDeg = 155f
+                                )
                                 .pressScaleClick(onClick = onOpenSettings),
                             contentAlignment = Alignment.Center
                         ) {
@@ -396,18 +407,21 @@ fun CloudFoldersScreen(
                             Text(
                                 if (telegramConnected && initial != null) initial else "T",
                                 color = TcSelectedFgNow,
-                                fontWeight = FontWeight.Bold, fontSize = 17.sp
+                                fontWeight = FontWeight.Normal, fontSize = 17.sp
                             )
                         }
                         if (telegramConnected) {
                             Box(
-                                Modifier.size(12.dp).clip(CircleShape).background(TcGreen)
-                                    .border(2.dp, Color.White, CircleShape)
+                                // HTML .gdot: 12 total, 2.5 #e8edf2 border,
+                                // right 1 / bottom 1 inside the ring.
+                                Modifier.padding(end = 1.dp, bottom = 1.dp)
+                                    .size(12.dp).clip(CircleShape).background(TcGreen)
+                                    .border(2.5.dp, Color(0xFFE8EDF2), CircleShape)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(13.dp))
                 Row(
                     Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(TcCardNow)
                         .pressScaleClick(onClick = onSearch).padding(horizontal = 18.dp),
@@ -436,9 +450,10 @@ fun CloudFoldersScreen(
                         // gradient + dark-line border, no backdrop
                         // blur in-flow (HTML:622,692,2588).
                         .tcGlassSurface(
-                            RoundedCornerShape(27.dp),
+                            RoundedCornerShape(27.dp), darkSurface = true,
                             fillColors = tcCurrentPalette().darkGlass,
-                            borderColor = tcCurrentPalette().darkLine
+                            borderColor = tcCurrentPalette().darkLine,
+                            gradientAngleDeg = 155f
                         )
                         .pressScaleClick(onClick = {
                             if (telegramConnected) onOpenOverview()
@@ -455,9 +470,13 @@ fun CloudFoldersScreen(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "TeleCloud", color = Color.White,
-                                fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp
+                                fontWeight = FontWeight.Bold, fontSize = 16.5.sp,
+                                lineHeight = 18.sp
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     Modifier.size(9.dp).clip(CircleShape)
                                         .background(
@@ -472,22 +491,32 @@ fun CloudFoldersScreen(
                                     color = if (telegramConnected) {
                                         Color(0xFF3DDC84)
                                     } else Color(0xFFA7B4C4),
-                                    fontSize = 12.5.sp, maxLines = 1
+                                    fontSize = 12.5.sp, maxLines = 1,
+                                    fontWeight = FontWeight.Medium, lineHeight = 18.sp
                                 )
                             }
                         }
                         if (telegramConnected) {
                             Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    if (cloudFileCountIsLoadedOnly) {
-                                        "$cloudFileCount files loaded"
-                                    } else "$cloudFileCount files",
-                                    color = Color.White, fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                // HTML counts: bold number 16.5 white +
+                                // " files" 15 #a7b4c4, folders 15 below.
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text(
+                                        "$cloudFileCount",
+                                        color = Color.White, fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.Bold, lineHeight = 21.sp
+                                    )
+                                    Text(
+                                        if (cloudFileCountIsLoadedOnly) " files loaded"
+                                        else if (cloudFileCount == 1) " file" else " files",
+                                        color = Color(0xFFA7B4C4), fontSize = 15.sp,
+                                        lineHeight = 21.sp
+                                    )
+                                }
                                 Text(
                                     "${folders.count { it.parentId == null }} folders",
-                                    color = Color(0xFFA7B4C4), fontSize = 12.5.sp
+                                    color = Color(0xFFA7B4C4), fontSize = 15.sp,
+                                    lineHeight = 20.sp
                                 )
                             }
                         }
@@ -507,46 +536,61 @@ fun CloudFoldersScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     if (telegramConnected) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                             Box(
-                                Modifier.weight(1f).height(50.dp).clip(CircleShape)
-                                    .background(TcCardNow)
+                                Modifier.weight(1f).height(52.dp)
+                                    .tcGlassSurface(
+                                        CircleShape, strong = true,
+                                        fillColors = listOf(
+                                            Color.White.copy(alpha = 0.86f),
+                                            Color.White.copy(alpha = 0.66f)
+                                        ),
+                                        borderColor = Color.White.copy(alpha = 0.72f)
+                                    )
                                     .pressScaleClick(onClick = { onUpload(currentFolder) }),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.CloudUpload, null,
-                                        tint = TcInkNow, modifier = Modifier.size(20.dp)
+                                        Icons.Default.FileUpload, null,
+                                        tint = TcInkNow, modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Upload", color = TcInkNow,
+                                        "Upload", color = TcInkNow, fontSize = 16.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
                             Box(
-                                Modifier.weight(1f).height(50.dp).clip(CircleShape)
+                                Modifier.weight(1f).height(52.dp).clip(CircleShape)
                                     .background(Color.White.copy(alpha = 0.14f))
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.22f),
+                                        CircleShape
+                                    )
                                     .pressScaleClick(onClick = { showCreate = true }),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.CreateNewFolder, null,
-                                        tint = Color.White, modifier = Modifier.size(20.dp)
+                                        Icons.Default.FolderOpen, null,
+                                        tint = Color.White, modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "Folder", color = Color.White,
+                                        "Folder", color = Color.White, fontSize = 16.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
                             Box(
                                 Modifier.size(44.dp).clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .background(Color.White.copy(alpha = 0.13f))
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.18f),
+                                        CircleShape
+                                    )
                                     .graphicsLayer { rotationZ = homeRefreshRotation }
                                     .pressScaleClick(onClick = {
                                         homeRefreshTurns++
@@ -557,7 +601,7 @@ fun CloudFoldersScreen(
                             ) {
                                 Icon(
                                     Icons.Default.Refresh, "Refresh cloud",
-                                    tint = Color.White, modifier = Modifier.size(21.dp)
+                                    tint = Color.White, modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -960,23 +1004,19 @@ fun CloudFoldersScreen(
                     visible.map { it.id }, enabled = telegramConnected
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    // HTML .seclabel: margin 20 2 10, baseline, gap 8.
+                    Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp, start = 2.dp)
                 ) {
                     Text(
-                        "Folders", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp
+                        "Folders", fontWeight = FontWeight.Normal, fontSize = 18.sp,
+                        color = TcInkNow, letterSpacing = 0.18.sp,
+                        modifier = Modifier.alignByBaseline()
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "${visible.size}", color = TcFaintNow, fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "Overview", color = TcMutedNow, fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.pressScaleClick(onClick = onOpenOverview)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp,
+                        modifier = Modifier.alignByBaseline()
                     )
                 }
                 if (visible.isEmpty()) {
@@ -986,8 +1026,21 @@ fun CloudFoldersScreen(
                     )
                 } else {
                     Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(13.dp)
+                        // HTML row: gap 11, bleed -16, padding 2 16 8.
+                        Modifier.layout { measurable, constraints ->
+                            val widened = constraints.copy(
+                                maxWidth = constraints.maxWidth + 32.dp.roundToPx()
+                            )
+                            val placeable = measurable.measure(widened)
+                            layout(constraints.maxWidth, placeable.height) {
+                                placeable.placeRelative(
+                                    IntOffset(-16.dp.roundToPx(), 0)
+                                )
+                            }
+                        }.horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp)
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
                         visible.forEach { folder ->
                             val stats = homeFolderStats[folder.id]
@@ -997,9 +1050,11 @@ fun CloudFoldersScreen(
                                 modifier = Modifier.width(142.dp),
                                 subtitle = when {
                                     stats == null -> "Syncing\u2026"
+                                    stats.complete && stats.fileCount == 1 -> "1 file"
                                     stats.complete -> "${stats.fileCount} files"
                                     else -> "${stats.fileCount}+ files"
                                 },
+                                showMenu = false,
                                 onOpen = { openFolder(folder) },
                                 onToggleStar = {
                                     update(folders.map { f -> if (f.id == folder.id) f.copy(starred = !f.starred) else f })
@@ -1384,11 +1439,32 @@ private fun PhoneStorageCard() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+// HTML i-folder glyph: M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z
+private val TcFolderGlyph: ImageVector = ImageVector.Builder(
+    name = "TcFolder", defaultWidth = 24.dp, defaultHeight = 24.dp,
+    viewportWidth = 24f, viewportHeight = 24f
+).apply {
+    path(fill = androidx.compose.ui.graphics.SolidColor(Color.Black)) {
+        moveTo(3f, 7f)
+        arcTo(2f, 2f, 0f, false, true, 5f, 5f)
+        horizontalLineTo(9f)
+        lineTo(11f, 7f)
+        horizontalLineTo(19f)
+        arcTo(2f, 2f, 0f, false, true, 21f, 9f)
+        verticalLineTo(18f)
+        arcTo(2f, 2f, 0f, false, true, 19f, 20f)
+        horizontalLineTo(5f)
+        arcTo(2f, 2f, 0f, false, true, 3f, 18f)
+        close()
+    }
+}.build()
+
 private fun FolderCard(
     folder: TeleCloudFolder,
     childCount: Int,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    showMenu: Boolean = true,
     onOpen: () -> Unit,
     onToggleStar: () -> Unit,
     onEdit: () -> Unit,
@@ -1409,7 +1485,7 @@ private fun FolderCard(
     Column(
         modifier.heightIn(min = 132.dp)
             .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
-            .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
+            .tcGlassSurface(RoundedCornerShape(24.dp), strong = true, pressed = cardPressed)
             // Glass signature: light catches the top edge, logo blue
             // tint settles at the bottom (structure unchanged).
             .border(
@@ -1434,11 +1510,13 @@ private fun FolderCard(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                Icons.Default.Folder, null, tint = folderDisplayColor(folder.colorArgb),
+                // HTML folder glyph path in a 44 box; tint keeps the
+                // folder's own colour (Rafsan rule), ink by default.
+                TcFolderGlyph, null, tint = folderDisplayColor(folder.colorArgb),
                 modifier = Modifier.size(44.dp)
             )
             Spacer(Modifier.weight(1f))
-            if (folder.starred) {
+            if (folder.starred && showMenu) {
                 // Logo-accent microinteraction: the star springs in
                 // when a folder is starred.
                 val starPop = remember { Animatable(if (animationsEnabled) 0.4f else 1f) }
@@ -1460,7 +1538,7 @@ private fun FolderCard(
                     }
                 )
             }
-            Box {
+            if (showMenu) Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.MoreVert, "Folder options", modifier = Modifier.size(19.dp))
                 }
@@ -1478,13 +1556,16 @@ private fun FolderCard(
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            folder.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
-            maxLines = 2, lineHeight = 20.sp
+            folder.name, fontWeight = FontWeight.Normal, fontSize = 17.5.sp,
+            color = TcInkNow, letterSpacing = (-0.19).sp,
+            maxLines = 2, lineHeight = 20.65.sp
         )
         Text(
             subtitle
                 ?: if (childCount == 1) "1 subfolder" else "$childCount subfolders",
-            color = TcMutedNow, fontSize = 14.sp, maxLines = 1
+            color = TcMutedNow, fontSize = 14.sp, maxLines = 1,
+            fontWeight = FontWeight.Medium, lineHeight = 19.88.sp,
+            letterSpacing = (-0.15).sp
         )
     }
 }
