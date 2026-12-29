@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
@@ -57,11 +58,13 @@ private fun cloudKind(file: TelegramCloudFile): FileKind = when {
 
 @Composable
 fun CloudSkeletonRows() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Skeleton handoff: same height/radius as the real file rows
+    // (72dp, r24) so content lands in the skeleton's exact box.
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         repeat(4) {
             Box(
-                Modifier.fillMaxWidth().height(74.dp)
-                    .clip(RoundedCornerShape(14.dp)).tcShimmer()
+                Modifier.fillMaxWidth().height(72.dp)
+                    .clip(RoundedCornerShape(24.dp)).tcShimmer()
             )
         }
     }
@@ -763,6 +766,7 @@ fun CloudRootScreen(
             Box(
                 Modifier.weight(1f).height(52.dp).clip(CircleShape)
                     .background(TcSelectedNow)
+                    .tcMagneticPress()
                     .pressScaleClick(onClick = onUpload)
                     .padding(start = 20.dp, end = 8.dp),
                 contentAlignment = Alignment.CenterStart
@@ -807,12 +811,20 @@ fun CloudRootScreen(
 
         if (syncing) {
             OvSectionLabel("Syncing\u2026")
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(4) {
-                    Box(
-                        Modifier.fillMaxWidth().height(74.dp)
-                            .clip(RoundedCornerShape(14.dp)).tcShimmer()
-                    )
+            // Skeleton handoff: card-shaped placeholders in the
+            // folder grid's exact 2-column boxes (r24, gap 13), so
+            // real folder cards hand off with no layout jump.
+            Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                repeat(2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                        repeat(2) {
+                            Box(
+                                Modifier.weight(1f).height(142.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .tcShimmer()
+                            )
+                        }
+                    }
                 }
             }
         } else {
@@ -1109,7 +1121,9 @@ private fun CloudRootFolderCard(
     onOpen: () -> Unit
 ) {
     Column(
-        modifier.tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
+        modifier.tcVelocityTilt()
+            .tcSkeletonHandoffIn(folder.id)
+            .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
             .border(
                 1.dp,
                 Brush.linearGradient(
@@ -2195,6 +2209,13 @@ fun CloudSearchScreen(
     onOpenFolder: (TeleCloudFolder) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchAnimations = LocalTcAnimationsEnabled.current
+    val searchExpand by animateFloatAsState(
+        if (searchFocused && searchAnimations) 1f else 0f,
+        tween(if (searchAnimations) 220 else 0, easing = TcSpringEasing),
+        label = "cloudSearchExpand"
+    )
     var chip by remember { mutableStateOf("All") }
     val chips = listOf("All", "Photos", "Videos", "Documents", "Audio")
     val results = state.cloudFiles.filter { file ->
@@ -2216,7 +2237,13 @@ fun CloudSearchScreen(
             Spacer(Modifier.width(12.dp))
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
-                modifier = Modifier.weight(1f), singleLine = true,
+                modifier = Modifier.weight(1f)
+                    .onFocusChanged { searchFocused = it.isFocused }
+                    .graphicsLayer {
+                        scaleX = 1f + 0.008f * searchExpand
+                        scaleY = 1f + 0.05f * searchExpand
+                    },
+                singleLine = true,
                 placeholder = { Text("Search your cloud") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 shape = RoundedCornerShape(28.dp),

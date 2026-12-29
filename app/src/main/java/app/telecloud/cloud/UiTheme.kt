@@ -17,18 +17,23 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,8 +63,11 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -69,7 +77,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -90,6 +102,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -97,6 +110,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -108,6 +122,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -122,7 +137,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -911,6 +928,339 @@ fun Modifier.tcShimmer(): Modifier {
     }
 }
 
+
+// ------------------------------------------------------- microinteractions
+// Rafsan 2026-12-29 fold-in (Inara Rahman UI/UX, Nabhan Rahman
+// frontend): search expand, skeleton handoff, tab pill glide
+// (bottom nav above), toggle squash, origin-aware menu, magnetic
+// button, button to progress, velocity tilt, hold to confirm and
+// liquid heart/star. Open UI two-example check: Arc Search expands
+// from a compact button into a full input anchored at its trigger,
+// and Airbnb/Netflix pill tabs glide a spring pill to the selected
+// tab; both keep one anchor and settle without layout jump, which
+// is the pattern adapted here to TeleCloud tokens. All helpers are
+// code-only (no deps/assets), keep the HTML structure and sizes,
+// and render the final state instantly when animations are off
+// (LocalTcAnimationsEnabled, the reduced-motion setting).
+
+/**
+ * Magnetic button, touch form: while pressed the button is pulled a
+ * few px toward the finger and springs back on release. Observation
+ * only (Initial pass, nothing consumed), so click/scroll behaviour
+ * and layout are unchanged.
+ */
+@Composable
+fun Modifier.tcMagneticPress(enabled: Boolean = true): Modifier {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var pullX by remember { mutableFloatStateOf(0f) }
+    var pullY by remember { mutableFloatStateOf(0f) }
+    val tx by animateFloatAsState(
+        pullX, spring(dampingRatio = 0.55f, stiffness = 380f),
+        label = "magneticX"
+    )
+    val ty by animateFloatAsState(
+        pullY, spring(dampingRatio = 0.55f, stiffness = 380f),
+        label = "magneticY"
+    )
+    return this.graphicsLayer { translationX = tx; translationY = ty }
+        .pointerInput(enabled, animationsEnabled) {
+            if (!enabled || !animationsEnabled) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial)
+                        .changes.firstOrNull() ?: continue
+                    if (change.pressed) {
+                        pullX = ((change.position.x - size.width / 2f) /
+                            size.width.coerceAtLeast(1) * 10f)
+                            .coerceIn(-5f, 5f)
+                        pullY = ((change.position.y - size.height / 2f) /
+                            size.height.coerceAtLeast(1) * 8f)
+                            .coerceIn(-4f, 4f)
+                    } else {
+                        pullX = 0f
+                        pullY = 0f
+                    }
+                }
+            }
+        }
+}
+
+/**
+ * Velocity tilt: a card tilts a couple of degrees with drag/scroll
+ * velocity under the finger and eases back to flat when movement
+ * stops or the finger lifts. Observation only, nothing consumed.
+ */
+@Composable
+fun Modifier.tcVelocityTilt(maxDegrees: Float = 2.2f): Modifier {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var tiltX by remember { mutableFloatStateOf(0f) }
+    var tiltY by remember { mutableFloatStateOf(0f) }
+    val rx by animateFloatAsState(
+        tiltX, spring(dampingRatio = 0.5f, stiffness = 300f),
+        label = "velocityTiltX"
+    )
+    val ry by animateFloatAsState(
+        tiltY, spring(dampingRatio = 0.5f, stiffness = 300f),
+        label = "velocityTiltY"
+    )
+    // Movement stopped (no new move for 120ms): ease back to flat.
+    // Each move restarts this effect, cancelling the pending reset.
+    var moves by remember { mutableIntStateOf(0) }
+    LaunchedEffect(moves) {
+        if (moves > 0) {
+            delay(120L)
+            tiltX = 0f
+            tiltY = 0f
+        }
+    }
+    return this.graphicsLayer {
+        rotationX = rx
+        rotationY = ry
+        cameraDistance = 16f * density
+    }.pointerInput(animationsEnabled, maxDegrees) {
+        if (!animationsEnabled) return@pointerInput
+        awaitPointerEventScope {
+            var lastPos: Offset? = null
+            var lastTime = 0L
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial)
+                    .changes.firstOrNull() ?: continue
+                if (!change.pressed) {
+                    tiltX = 0f
+                    tiltY = 0f
+                    lastPos = null
+                    continue
+                }
+                val prev = lastPos
+                val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
+                if (prev != null) {
+                    val vx = (change.position.x - prev.x) / dt
+                    val vy = (change.position.y - prev.y) / dt
+                    tiltY = (vx * 1.4f).coerceIn(-maxDegrees, maxDegrees)
+                    tiltX = (-vy * 1.4f).coerceIn(-maxDegrees, maxDegrees)
+                    moves++
+                }
+                lastPos = change.position
+                lastTime = change.uptimeMillis
+            }
+        }
+    }
+}
+
+/**
+ * Skeleton handoff entrance: real content fades/rises into the exact
+ * box its skeleton held (same size/position, no layout jump), once
+ * per [key]; scroll recycling does not replay it.
+ */
+@Composable
+fun Modifier.tcSkeletonHandoffIn(key: Any): Modifier {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var shown by rememberSaveable(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { shown = true }
+    val progress by animateFloatAsState(
+        if (shown || !animationsEnabled) 1f else 0f,
+        tween(if (animationsEnabled) 300 else 0, easing = TcEase),
+        label = "skeletonHandoff"
+    )
+    return this.graphicsLayer {
+        alpha = progress
+        val scale = 0.985f + 0.015f * progress
+        scaleX = scale
+        scaleY = scale
+        translationY = (1f - progress) * 6.dp.toPx()
+    }
+}
+
+/**
+ * Origin-aware menu: the menu scales/fades in from its trigger
+ * (top-end, where TeleCloud puts the MoreVert button) instead of
+ * appearing from nowhere. Material removes the popup on dismiss,
+ * so the close has no reverse morph; that limit is not faked.
+ */
+@Composable
+fun TcOriginMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(expanded, animationsEnabled) {
+        if (expanded) {
+            if (animationsEnabled) {
+                progress.snapTo(0f)
+                progress.animateTo(
+                    1f, spring(dampingRatio = 0.72f, stiffness = 420f)
+                )
+            } else {
+                progress.snapTo(1f)
+            }
+        }
+    }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p.coerceIn(0f, 1f)
+            val scale = 0.92f + 0.08f * p
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0.92f, 0f)
+        },
+        content = content
+    )
+}
+
+/**
+ * Liquid star (favourite): the filled star floods upward with a
+ * wavy liquid edge and a soft pop when starred, and drains when
+ * unstarred. Decorative; the caller keeps the button semantics and
+ * the persisted starred state.
+ */
+@Composable
+fun TcLiquidStar(
+    starred: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 19.dp,
+    filledColor: Color = TcStarGold,
+    emptyColor: Color = Color(0xFF5B6672),
+    animateIn: Boolean = false
+) {
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    var fillTarget by remember {
+        mutableStateOf(if (animateIn && animationsEnabled) false else starred)
+    }
+    LaunchedEffect(starred) { fillTarget = starred }
+    val fill by animateFloatAsState(
+        if (fillTarget) 1f else 0f,
+        tween(if (animationsEnabled) 420 else 0, easing = TcEase),
+        label = "liquidStarFill"
+    )
+    val pop = remember { Animatable(1f) }
+    var firstStar by remember { mutableStateOf(true) }
+    LaunchedEffect(starred) {
+        if (firstStar) {
+            firstStar = false
+            return@LaunchedEffect
+        }
+        if (animationsEnabled && starred) {
+            pop.snapTo(0.72f)
+            pop.animateTo(
+                1f, spring(dampingRatio = 0.45f, stiffness = 380f)
+            )
+        }
+    }
+    Box(
+        modifier.size(size).graphicsLayer {
+            scaleX = pop.value
+            scaleY = pop.value
+        }
+    ) {
+        Icon(
+            Icons.Default.StarBorder, null, tint = emptyColor,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (fill > 0.01f) {
+            Icon(
+                Icons.Default.Star, null, tint = filledColor,
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    val level = this.size.height * (1f - fill)
+                    val amp = this.size.height * 0.10f *
+                        (fill * (1f - fill) * 4f).coerceIn(0f, 1f)
+                    val wave = Path().apply {
+                        moveTo(0f, level)
+                        cubicTo(
+                            this@drawWithContent.size.width * 0.3f, level - amp,
+                            this@drawWithContent.size.width * 0.7f, level + amp,
+                            this@drawWithContent.size.width, level
+                        )
+                        lineTo(
+                            this@drawWithContent.size.width,
+                            this@drawWithContent.size.height
+                        )
+                        lineTo(0f, this@drawWithContent.size.height)
+                        close()
+                    }
+                    clipPath(wave) { this@drawWithContent.drawContent() }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Hold to confirm: press-and-hold fills the pill before the
+ * destructive action fires; releasing early cancels and the fill
+ * drains. The fill is functional feedback, so it runs even with
+ * animations off. Long-press is exposed as the accessible action.
+ */
+@Composable
+fun TcHoldToConfirmButton(
+    label: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+    holdMillis: Int = 900
+) {
+    var progress by remember { mutableFloatStateOf(0f) }
+    var fired by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val currentConfirm by rememberUpdatedState(onConfirm)
+    Box(
+        modifier.height(44.dp).widthIn(min = 164.dp).clip(CircleShape)
+            .background(TcRed.copy(alpha = 0.12f))
+            .drawBehind {
+                drawRect(
+                    color = TcRed.copy(alpha = 0.24f),
+                    size = Size(size.width * progress, size.height)
+                )
+            }
+            .pointerInput(holdMillis) {
+                detectTapGestures(onPress = {
+                    fired = false
+                    job?.cancel()
+                    job = scope.launch {
+                        animate(
+                            initialValue = 0f, targetValue = 1f,
+                            animationSpec = tween(
+                                holdMillis, easing = LinearEasing
+                            )
+                        ) { value, _ -> progress = value }
+                        fired = true
+                        currentConfirm()
+                    }
+                    tryAwaitRelease()
+                    if (!fired) {
+                        job?.cancel()
+                        scope.launch {
+                            animate(
+                                initialValue = progress, targetValue = 0f,
+                                animationSpec = tween(180, easing = TcEase)
+                            ) { value, _ -> progress = value }
+                        }
+                    }
+                })
+            }
+            .semantics {
+                contentDescription = "$label. Press and hold to confirm."
+                role = Role.Button
+                onLongClick(label) { currentConfirm(); true }
+            }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (progress > 0.02f && progress < 1f) {
+                "Keep holding\u2026"
+            } else label,
+            color = Color(0xFFB3261E), fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp, maxLines = 1
+        )
+    }
+}
+
 // ------------------------------------------------------------------ logo
 
 /**
@@ -1623,10 +1973,26 @@ fun TcSearchPill(
     onClick: (() -> Unit)? = null
 ) {
     val palette = tcCurrentPalette()
-    var m = modifier.height(52.dp).tcGlassSurface(CircleShape, strong = true, small = true)
+    // Search expand: on press the pill grows from its own anchor
+    // (scale only, layout size unchanged) and the icon nudges in,
+    // settling back on release; instant with animations off.
+    val animationsEnabled = LocalTcAnimationsEnabled.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val expand by animateFloatAsState(
+        if (pressed && animationsEnabled && onClick != null) 1f else 0f,
+        tween(if (animationsEnabled) 220 else 0, easing = TcSpringEasing),
+        label = "searchExpand"
+    )
+    var m = modifier.height(52.dp)
+        .graphicsLayer {
+            scaleX = 1f + 0.008f * expand
+            scaleY = 1f + 0.06f * expand
+        }
+        .tcGlassSurface(CircleShape, strong = true, small = true)
     if (onClick != null) {
         m = m.clickable(
-            interactionSource = remember { MutableInteractionSource() },
+            interactionSource = interaction,
             indication = null
         ) { onClick() }
     }
@@ -1637,7 +2003,9 @@ fun TcSearchPill(
         Icon(
             Icons.Default.Search, null,
             tint = if (palette.dark) Color(0xFFEEF3FA) else Color(0xFF2C3642),
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(22.dp).graphicsLayer {
+                translationX = expand * 3.dp.toPx()
+            }
         )
         Spacer(Modifier.width(10.dp))
         Text(
@@ -1667,6 +2035,25 @@ fun TcSwitch(
         tween(if (animationsEnabled) 300 else 0, easing = TcSpringEasing),
         label = "switchKnob"
     )
+    // Toggle squash: the knob stretches along its travel and
+    // squashes vertically as it slides, then settles with a soft
+    // spring. State still reads from position/track, not colour
+    // alone; no squash with animations off.
+    val squash = remember { Animatable(0f) }
+    var firstChecked by remember { mutableStateOf(true) }
+    LaunchedEffect(checked) {
+        if (firstChecked) {
+            firstChecked = false
+            return@LaunchedEffect
+        }
+        if (animationsEnabled) {
+            squash.snapTo(0f)
+            squash.animateTo(1f, tween(130, easing = TcEase))
+            squash.animateTo(
+                0f, spring(dampingRatio = 0.45f, stiffness = 320f)
+            )
+        }
+    }
     // UI file .switch: background-color .25s --ease, knob left .3s
     // --spring (above). Track colour fades, never snaps.
     val switchTween = tween<Color>(if (animationsEnabled) 250 else 0, easing = TcEase)
@@ -1695,6 +2082,14 @@ fun TcSwitch(
     ) {
         Box(
             Modifier.offset(x = knobX, y = 2.dp).size(knobSize)
+                .graphicsLayer {
+                    scaleX = 1f + 0.24f * squash.value
+                    scaleY = 1f - 0.16f * squash.value
+                    // Stretch inward so the knob never leaves the track.
+                    transformOrigin = TransformOrigin(
+                        if (checked) 1f else 0f, 0.5f
+                    )
+                }
                 .shadow(3.dp, CircleShape)
                 .clip(CircleShape)
                 .background(

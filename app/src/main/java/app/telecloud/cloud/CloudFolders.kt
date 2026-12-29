@@ -455,25 +455,27 @@ fun CloudFoldersScreen(
                 }
                 Spacer(Modifier.height(13.dp))
                 HomeRise("homeSearch", 1) {
-                // Search pill press feedback: gentle scale plus the
-                // icon nudges toward the text, 160ms TcEase; final
-                // state instantly when reduced motion is on. Same
-                // size, colours and copy as the HTML pill.
+                // Search expand: on press the pill grows from its
+                // own anchor (scale only, layout size unchanged)
+                // and the icon nudges toward the text, settling
+                // back on release; instant when reduced motion is
+                // on. Same size, colours and copy as the HTML pill.
                 val searchInteraction = remember { MutableInteractionSource() }
                 val searchPressed by searchInteraction.collectIsPressedAsState()
-                val searchScale by animateFloatAsState(
-                    if (searchPressed && animationsEnabled) 0.985f else 1f,
-                    tween(if (animationsEnabled) 160 else 0, easing = TcEase),
-                    label = "homeSearchPress"
-                )
-                val searchIconShift by animateFloatAsState(
+                val searchExpand by animateFloatAsState(
                     if (searchPressed && animationsEnabled) 1f else 0f,
-                    tween(if (animationsEnabled) 160 else 0, easing = TcEase),
-                    label = "homeSearchIcon"
+                    tween(
+                        if (animationsEnabled) 220 else 0,
+                        easing = TcSpringEasing
+                    ),
+                    label = "homeSearchExpand"
                 )
                 Row(
                     Modifier.fillMaxWidth().height(52.dp)
-                        .graphicsLayer { scaleX = searchScale; scaleY = searchScale }
+                        .graphicsLayer {
+                            scaleX = 1f + 0.008f * searchExpand
+                            scaleY = 1f + 0.06f * searchExpand
+                        }
                         .clip(CircleShape).background(TcCardNow)
                         .clickable(
                             interactionSource = searchInteraction,
@@ -484,7 +486,7 @@ fun CloudFoldersScreen(
                     Icon(
                         Icons.Default.Search, null, tint = TcInkNow,
                         modifier = Modifier.size(21.dp).graphicsLayer {
-                            translationX = searchIconShift * 3.dp.toPx()
+                            translationX = searchExpand * 3.dp.toPx()
                         }
                     )
                     Spacer(Modifier.width(10.dp))
@@ -626,6 +628,7 @@ fun CloudFoldersScreen(
                                         ),
                                         borderColor = Color.White.copy(alpha = 0.72f)
                                     )
+                                    .tcMagneticPress()
                                     .pressScaleClick(onClick = { onUpload(currentFolder) }),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -753,7 +756,7 @@ fun CloudFoldersScreen(
                             Icons.Default.MoreVert, "Cloud folder options",
                             { folderMoreOpen = true }, size = 38
                         )
-                        DropdownMenu(
+                        TcOriginMenu(
                             expanded = folderMoreOpen,
                             onDismissRequest = { folderMoreOpen = false }
                         ) {
@@ -818,6 +821,7 @@ fun CloudFoldersScreen(
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(CircleShape)
                             .background(TcSelectedNow)
+                            .tcMagneticPress()
                             .pressScaleClick(onClick = { onUpload(currentFolder) })
                             .padding(start = 20.dp, end = 8.dp),
                         contentAlignment = Alignment.CenterStart
@@ -895,12 +899,38 @@ fun CloudFoldersScreen(
                     folderFilesLoading && sortedFiles.isEmpty() -> {
                         Text("Syncing\u2026", color = TcMutedNow, fontSize = 15.sp)
                         Spacer(Modifier.height(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            repeat(4) {
-                                Box(
-                                    Modifier.fillMaxWidth().height(74.dp)
-                                        .clip(RoundedCornerShape(14.dp)).tcShimmer()
-                                )
+                        if (folderGridView) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                repeat(2) {
+                                    Row(
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        repeat(3) {
+                                            Box(
+                                                Modifier.weight(1f)
+                                                    .height(178.dp)
+                                                    .clip(
+                                                        RoundedCornerShape(22.dp)
+                                                    ).tcShimmer()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                repeat(4) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(72.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .tcShimmer()
+                                    )
+                                }
                             }
                         }
                     }
@@ -988,14 +1018,11 @@ fun CloudFoldersScreen(
                                             )
                                         }
                                         IconButton(onClick = { toggleFileStar(file.messageId) }) {
-                                            Icon(
-                                                if (file.messageId in starredFileIds) {
-                                                    Icons.Default.Star
-                                                } else Icons.Default.StarBorder,
-                                                "Star file",
-                                                tint = if (file.messageId in starredFileIds) {
-                                                    Color(0xFFFFC53D)
-                                                } else TcMutedNow
+                                            TcLiquidStar(
+                                                starred = file.messageId in starredFileIds,
+                                                size = 24.dp,
+                                                filledColor = Color(0xFFFFC53D),
+                                                emptyColor = TcMutedNow
                                             )
                                         }
                                         IconButton(onClick = { onOpenCloudFile(file) }) {
@@ -1017,6 +1044,9 @@ fun CloudFoldersScreen(
                         Modifier.fillMaxWidth().height(48.dp).clip(CircleShape)
                             .background(TcCardNow)
                             .border(1.5.dp, if (LocalTcDarkTheme.current) Color.White.copy(alpha = 0.18f) else Color(0xFFD5DDE6), CircleShape)
+                            .graphicsLayer {
+                                alpha = if (folderFilesLoading) 0.75f else 1f
+                            }
                             .pressScaleClick(
                                 enabled = !folderFilesLoading,
                                 onClick = {
@@ -1025,10 +1055,20 @@ fun CloudFoldersScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            if (folderFilesLoading) "Loading older files" else "Load older files",
-                            fontWeight = FontWeight.SemiBold, color = TcInkNow
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (folderFilesLoading) {
+                                CircularProgressIndicator(
+                                    color = TcInkNow,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.5.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(
+                                if (folderFilesLoading) "Loading older files" else "Load older files",
+                                fontWeight = FontWeight.SemiBold, color = TcInkNow
+                            )
+                        }
                     }
                 }
             }
@@ -1393,13 +1433,18 @@ else
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val removeIds = descendantsOf(folder.id) + folder.id
-                    update(folders.filterNot { it.id in removeIds })
-                    val openId = currentParentId
-                    if (openId != null && removeIds.contains(openId)) currentParentId = folder.parentId
-                    deleting = null
-                }) { Text("Delete", color = Color(0xFFB3261E)) }
+                // Hold to confirm: releasing early cancels, so a
+                // stray tap cannot delete the folder.
+                TcHoldToConfirmButton(
+                    label = "Hold to delete",
+                    onConfirm = {
+                        val removeIds = descendantsOf(folder.id) + folder.id
+                        update(folders.filterNot { it.id in removeIds })
+                        val openId = currentParentId
+                        if (openId != null && removeIds.contains(openId)) currentParentId = folder.parentId
+                        deleting = null
+                    }
+                )
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
         )
@@ -1627,6 +1672,7 @@ private fun FolderCard(
     )
     Column(
         modifier.heightIn(min = 132.dp)
+            .tcVelocityTilt()
             .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
             .tcGlassSurface(RoundedCornerShape(24.dp), strong = true, pressed = cardPressed)
             // Glass signature: light catches the top edge, logo blue
@@ -1660,32 +1706,20 @@ private fun FolderCard(
             )
             Spacer(Modifier.weight(1f))
             if (folder.starred && showMenu) {
-                // Logo-accent microinteraction: the star springs in
-                // when a folder is starred.
-                val starPop = remember { Animatable(if (animationsEnabled) 0.4f else 1f) }
-                LaunchedEffect(folder.starred) {
-                    if (animationsEnabled) {
-                        starPop.animateTo(
-                            1f,
-                            spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            )
-                        )
-                    }
-                }
-                Icon(
-                    Icons.Default.Star, "Starred", tint = TcFolderYellow,
-                    modifier = Modifier.size(19.dp).graphicsLayer {
-                        scaleX = starPop.value; scaleY = starPop.value
-                    }
+                // Liquid star: floods in with a soft pop when the
+                // folder is starred (toggle lives in the menu).
+                TcLiquidStar(
+                    starred = true, size = 19.dp,
+                    filledColor = TcFolderYellow,
+                    emptyColor = Color.Transparent,
+                    animateIn = true
                 )
             }
             if (showMenu) Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.MoreVert, "Folder options", modifier = Modifier.size(19.dp))
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                TcOriginMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(if (folder.starred) "Unstar" else "Star") },
                         onClick = { menuOpen = false; onToggleStar() }
@@ -1782,6 +1816,7 @@ private fun CloudFileTile(
 ) {
     Column(
         Modifier.height(178.dp)
+            .tcSkeletonHandoffIn(file.messageId)
             .tcGlassSurface(RoundedCornerShape(22.dp), strong = true)
             .border(
                 1.dp,
@@ -1815,11 +1850,10 @@ private fun CloudFileTile(
                     .clickable { onToggleStar() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    if (starred) Icons.Default.Star else Icons.Default.StarBorder,
-                    "Star file",
-                    tint = if (starred) Color(0xFFE79A00) else Color(0xFF5B6672),
-                    modifier = Modifier.size(16.dp)
+                TcLiquidStar(
+                    starred = starred, size = 16.dp,
+                    filledColor = Color(0xFFE79A00),
+                    emptyColor = Color(0xFF5B6672)
                 )
             }
         }

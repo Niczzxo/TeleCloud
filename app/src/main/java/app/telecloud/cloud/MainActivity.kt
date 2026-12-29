@@ -2546,7 +2546,7 @@ private fun UploadPickSheet(
                     )
                     .then(
                         if (selected.isEmpty()) Modifier
-                        else Modifier.pressScaleClick(
+                        else Modifier.tcMagneticPress().pressScaleClick(
                             pressedScale = 0.965f,
                             onClick = {
                                 onUpload(files.filterIndexed { index, _ ->

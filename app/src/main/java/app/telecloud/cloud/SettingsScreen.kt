@@ -6,7 +6,9 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1264,11 +1267,32 @@ private fun SettingsToggleRow(
 @Composable
 private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     val palette = tcCurrentPalette()
+    val animationsEnabled = LocalTcAnimationsEnabled.current
     val knobOffset by animateDpAsState(
         if (checked) 25.dp else 3.dp,
-        tween(300, easing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)),
+        tween(
+            if (animationsEnabled) 300 else 0,
+            easing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)
+        ),
         label = "settingsSwitchKnob"
     )
+    // Toggle squash: knob stretches/squashes while sliding (incl.
+    // the photo auto-sync backup toggle), settles with a spring.
+    val squash = remember { Animatable(0f) }
+    var firstChecked by remember { mutableStateOf(true) }
+    LaunchedEffect(checked) {
+        if (firstChecked) {
+            firstChecked = false
+            return@LaunchedEffect
+        }
+        if (animationsEnabled) {
+            squash.snapTo(0f)
+            squash.animateTo(1f, tween(130, easing = TcEase))
+            squash.animateTo(
+                0f, spring(dampingRatio = 0.45f, stiffness = 320f)
+            )
+        }
+    }
     Box(
         Modifier.size(width = 54.dp, height = 32.dp).clip(CircleShape)
             .background(
@@ -1292,7 +1316,15 @@ private fun SettingsSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
     ) {
         Box(
             Modifier.align(Alignment.CenterStart).offset(x = knobOffset)
-                .size(26.dp).shadow(2.dp, CircleShape).clip(CircleShape)
+                .size(26.dp)
+                .graphicsLayer {
+                    scaleX = 1f + 0.24f * squash.value
+                    scaleY = 1f - 0.16f * squash.value
+                    transformOrigin = TransformOrigin(
+                        if (checked) 1f else 0f, 0.5f
+                    )
+                }
+                .shadow(2.dp, CircleShape).clip(CircleShape)
                 .background(if (checked) palette.selectedBadge else Color.White),
             contentAlignment = Alignment.Center
         ) {
