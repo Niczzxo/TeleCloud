@@ -1923,6 +1923,7 @@ fun CloudGalleryScreen(
     val index = viewerIndex
     if (index != null && media.getOrNull(index) != null) {
         CloudPhotoViewer(
+            chatId = state.activeFolderId ?: 0L,
             files = media, index = index,
             onIndexChange = { viewerIndex = it },
             onClose = { viewerIndex = null },
@@ -2086,6 +2087,7 @@ private fun CloudThumb(file: TelegramCloudFile) {
 
 @Composable
 private fun CloudPhotoViewer(
+    chatId: Long,
     files: List<TelegramCloudFile>,
     index: Int,
     onIndexChange: (Int) -> Unit,
@@ -2097,6 +2099,9 @@ private fun CloudPhotoViewer(
     val context = LocalContext.current
     val file = files[index]
     var shareLinkDialog by remember { mutableStateOf(false) }
+    var shareLink by remember { mutableStateOf<String?>(null) }
+    var shareLinkLoading by remember { mutableStateOf(false) }
+    var shareLinkError by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Column(
@@ -2166,22 +2171,29 @@ private fun CloudPhotoViewer(
                     onDownload(file.fileId)
                 }
             }
-            ViewerAction(Icons.Default.Link, "Share link") { shareLinkDialog = true }
+            ViewerAction(Icons.Default.QrCode2, "Link + QR") {
+                shareLinkDialog = true
+                if (shareLink == null && !shareLinkLoading) {
+                    shareLinkLoading = true; shareLinkError = null
+                    TelegramShareLinks.messageLink(context, chatId, file.messageId) { link, err ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            shareLinkLoading = false; shareLink = link; shareLinkError = err
+                            if (link != null) ShareLinkStore.add(context, StoredShareLink(
+                                file.name, link, chatId, "File link", 0, System.currentTimeMillis()))
+                        }
+                    }
+                }
+            }
             ViewerAction(Icons.Default.Delete, "Delete") { confirmDelete = true }
         }
     }
 
     if (shareLinkDialog) {
-        TcAlertDialog(
-            onDismissRequest = { shareLinkDialog = false },
-            title = { Text("Share links are not available yet") },
-            text = {
-                Text(
-                    "TeleCloud has no server or bot to host a public link, so it cannot create one honestly. " +
-                        "Download the file and share it with any app instead."
-                )
-            },
-            confirmButton = { TextButton(onClick = { shareLinkDialog = false }) { Text("OK") } }
+        ShareLinkSheet(
+            visible = true, title = file.name, link = shareLink,
+            loading = shareLinkLoading, error = shareLinkError,
+            note = "Telegram message link. Private folders open only for members; public chats open for anyone.",
+            onDismiss = { shareLinkDialog = false }
         )
     }
     if (confirmDelete) {

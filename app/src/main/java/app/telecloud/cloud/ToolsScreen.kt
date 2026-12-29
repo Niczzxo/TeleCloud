@@ -57,6 +57,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import com.github.junrar.Archive
 import org.json.JSONArray
 import org.json.JSONObject
@@ -223,8 +229,26 @@ class RecycleBinStore(context: Context) {
  * app/build.gradle.kts, so extraction of those fails honestly
  * instead of pretending to unpack.
  */
-private enum class ArchiveFormat(val label: String, val extension: String) {
-    ZIP("ZIP", "zip"), TAR("TAR", "tar"), TAR_GZ("TAR.GZ", "tar.gz"), GZ("GZIP", "gz")
+enum class ArchiveFormat(val label: String, val extension: String) {
+    ZIP("ZIP", "zip"), TAR("TAR", "tar"), TAR_GZ("TAR.GZ", "tar.gz"), GZ("GZIP", "gz"),
+    SEVEN_Z("7Z", "7z"), TAR_XZ("TAR.XZ", "tar.xz"), TAR_BZ2("TAR.BZ2", "tar.bz2"),
+    XZ("XZ", "xz"), BZ2("BZIP2", "bz2");
+    val singleFileOnly: Boolean get() = this == GZ || this == XZ || this == BZ2
+}
+object ArchiveLogic {
+    fun detect(name: String): String = when {
+        name.endsWith(".tar.gz", true) || name.endsWith(".tgz", true) -> "TAR.GZ"
+        name.endsWith(".tar.xz", true) || name.endsWith(".txz", true) -> "TAR.XZ"
+        name.endsWith(".tar.bz2", true) || name.endsWith(".tbz2", true) -> "TAR.BZ2"
+        name.endsWith(".zip", true) -> "ZIP"
+        name.endsWith(".7z", true) -> "7Z"
+        name.endsWith(".rar", true) -> "RAR"
+        name.endsWith(".tar", true) -> "TAR"
+        name.endsWith(".gz", true) -> "GZ"
+        name.endsWith(".xz", true) -> "XZ"
+        name.endsWith(".bz2", true) -> "BZ2"
+        else -> "UNKNOWN"
+    }
 }
 
 private fun uniqueArchiveNames(context: Context, uris: List<Uri>): List<String> {
@@ -269,6 +293,44 @@ private fun writeArchive(
             GZIPOutputStream(BufferedOutputStream(rawOut)).use { gz ->
                 open(uris.first(), names.first()).use { it.copyTo(gz) }
             }
+        }
+        ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(BufferedOutputStream(rawOut)).use { xz ->
+            writeTarEntries(context, uris, names, xz, onProgress)
+        }
+        ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(BufferedOutputStream(rawOut)).use { bz ->
+            writeTarEntries(context, uris, names, bz, onProgress)
+        }
+        ArchiveFormat.XZ -> {
+            require(uris.size == 1) { "XZ holds one file. Pick TAR.XZ for several files." }
+            onProgress(0)
+            XZCompressorOutputStream(BufferedOutputStream(rawOut)).use { xz ->
+                open(uris.first(), names.first()).use { it.copyTo(xz) }
+            }
+        }
+        ArchiveFormat.BZ2 -> {
+            require(uris.size == 1) { "BZIP2 holds one file. Pick TAR.BZ2 for several files." }
+            onProgress(0)
+            BZip2CompressorOutputStream(BufferedOutputStream(rawOut)).use { bz ->
+                open(uris.first(), names.first()).use { it.copyTo(bz) }
+            }
+        }
+        ArchiveFormat.SEVEN_Z -> {
+            val temp = File.createTempFile("telecloud-7z", ".7z", context.cacheDir)
+            try {
+                SevenZOutputFile(temp).use { sevenZ ->
+                    uris.forEachIndexed { index, uri ->
+                        onProgress(index)
+                        val bytes = open(uri, names[index]).use { it.readBytes() }
+                        val entry = SevenZArchiveEntry().apply {
+                            name = names[index]; size = bytes.size.toLong()
+                        }
+                        sevenZ.putArchiveEntry(entry)
+                        sevenZ.write(bytes)
+                        sevenZ.closeArchiveEntry()
+                    }
+                }
+                temp.inputStream().use { it.copyTo(rawOut) }
+            } finally { temp.delete() }
         }
     }
     onProgress(uris.size)
@@ -589,6 +651,20 @@ private fun extractRar(
     }
 }
 
+private fun extractSingle(
+    context: Context, input: InputStream, name: String, dest: DocumentFile,
+    onProgress: (Int) -> Unit
+): Int {
+    val outName = name.substringBeforeLast('.').ifBlank { "extracted-file" }
+    val outFile = createExtractedFile(context, dest, outName, false)
+        ?: error("Could not create $outName")
+    context.contentResolver.openOutputStream(outFile.uri)?.use { output ->
+        input.use { it.copyTo(output) }
+    } ?: error("Could not write extracted file.")
+    onProgress(1)
+    return 1
+}
+
 private fun extractArchive(
     context: Context, uri: Uri, name: String, dest: DocumentFile,
     onProgress: (Int) -> Unit
@@ -650,8 +726,14 @@ private fun extractArchive(
                     1
                 }
             }
+            lower.endsWith(".tar.xz") || lower.endsWith(".txz") ->
+                extractTarStream(context, XZCompressorInputStream(buffered), dest, onProgress)
+            lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") ->
+                extractTarStream(context, BZip2CompressorInputStream(buffered), dest, onProgress)
+            lower.endsWith(".xz") -> extractSingle(context, XZCompressorInputStream(buffered), name, dest, onProgress)
+            lower.endsWith(".bz2") -> extractSingle(context, BZip2CompressorInputStream(buffered), name, dest, onProgress)
             lower.endsWith(".tar") -> extractTarStream(context, buffered, dest, onProgress)
-            else -> error("This file is not a ZIP, TAR, TAR.GZ or GZ archive.")
+            else -> error("Unsupported archive. Supported: ZIP, 7Z, RAR, TAR, TAR.GZ, TAR.XZ, TAR.BZ2, GZ, XZ, BZ2.")
         }
     }
 }
@@ -676,6 +758,7 @@ fun ToolsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<String?>(null) }
+    var extraSheet by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<ToolEntry>>(emptyList()) }
     var duplicateGroups by remember { mutableStateOf<List<List<ToolEntry>>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -794,36 +877,21 @@ fun ToolsScreen(
             }
         }
     }
-    val createZipPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { handleCreateArchive(it) }
-    val createTarPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/x-tar")
-    ) { handleCreateArchive(it) }
-    val createTarGzPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/gzip")
-    ) { handleCreateArchive(it) }
-    val createGzPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/gzip")
+    val createArchivePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { handleCreateArchive(it) }
     val compressPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
-            if (compressFormat == ArchiveFormat.GZ && uris.size > 1) {
-                status = "GZIP holds one file. Pick TAR.GZ for several files."
+            if (compressFormat.singleFileOnly && uris.size > 1) {
+                status = compressFormat.label + " holds one file. Pick a TAR format for several files."
                 TcToaster.show(status.orEmpty())
             } else {
                 context.getSharedPreferences("telecloud_tools", Context.MODE_PRIVATE).edit()
                     .putString("archive_uris", uris.joinToString("|") { Uri.encode(it.toString()) })
                     .apply()
-                when (compressFormat) {
-                    ArchiveFormat.ZIP -> createZipPicker.launch("telecloud-archive.zip")
-                    ArchiveFormat.TAR -> createTarPicker.launch("telecloud-archive.tar")
-                    ArchiveFormat.TAR_GZ -> createTarGzPicker.launch("telecloud-archive.tar.gz")
-                    ArchiveFormat.GZ -> {
-                        val base = displayName(context, uris.first()) ?: "telecloud-file"
-                        createGzPicker.launch("$base.gz")
-                    }
-                }
+                val base = if (compressFormat.singleFileOnly)
+                    (displayName(context, uris.first()) ?: "telecloud-file") else "telecloud-archive"
+                createArchivePicker.launch(base + "." + compressFormat.extension)
             }
         }
     }
@@ -848,7 +916,56 @@ fun ToolsScreen(
         ToolRow("Downloads", "Open your Downloads folder", Icons.Default.Download, "Downloads"),
         ToolRow("Hidden files", "Dot-files and hidden folders", Icons.Default.VisibilityOff, "Hidden files"),
         ToolRow("Compress", "Zip files into Downloads", Icons.Default.Archive, "Compress"),
-        ToolRow("Extract", "Unpack zip, 7z or tar into Downloads", Icons.Default.Archive, "Extract"),
+        ToolRow("Extract", "Unpack zip, 7z, rar, tar, xz, bz2 into Downloads", Icons.Default.Archive, "Extract"),
+        ToolRow("Space cleaner", "Large files + cache clean", Icons.Default.CleaningServices, "Space cleaner"),
+        ToolRow("Offline saved", "Downloaded files, no internet needed", Icons.Default.OfflinePin, "Offline saved"),
+        ToolRow("Image text search", "OCR text inside images", Icons.Default.ImageSearch, "Image text search"),
+        ToolRow("Document search", "Search inside documents", Icons.Default.FindInPage, "Document search"),
+        ToolRow("Document scanner", "Scan + extract text", Icons.Default.DocumentScanner, "Document scanner"),
+        ToolRow("One-tap organise", "Sort folder by type, with undo", Icons.Default.FolderCopy, "One-tap organise"),
+        ToolRow("WiFi transfer", "Phone to PC on same WiFi", Icons.Default.Wifi, "WiFi transfer"),
+        ToolRow("Batch rename", "Rename many files at once", Icons.Default.DriveFileRenameOutline, "Batch rename"),
+        ToolRow("Tags + favourites", "Favourite folders with tags", Icons.Default.Favorite, "Tags + favourites"),
+        ToolRow("Transfer queue", "Pause or resume uploads", Icons.Default.Queue, "Transfer queue"),
+        ToolRow("Storage chart", "Space by file type", Icons.Default.PieChart, "Storage chart"),
+        ToolRow("Image to PDF", "Images into one PDF", Icons.Default.PictureAsPdf, "Image to PDF"),
+        ToolRow("Video to audio", "Extract audio from video", Icons.Default.AudioFile, "Video to audio"),
+        ToolRow("Password ZIP", "AES-256 locked ZIP", Icons.Default.Lock, "Password ZIP"),
+        ToolRow("AI image search", "Labels, OCR, people on-device", Icons.Default.AutoAwesome, "AI image search"),
+        ToolRow("Auto album", "Albums by date and place", Icons.Default.PhotoAlbum, "Auto album"),
+        ToolRow("Location album", "Photos grouped by GPS place", Icons.Default.Place, "Location album"),
+        ToolRow("Version history", "File snapshots and restore", Icons.Default.History, "Version history"),
+        ToolRow("Smart backup", "Changed files only", Icons.Default.CloudSync, "Smart backup"),
+        ToolRow("Offline folder", "Save folder for offline", Icons.Default.FolderOff, "Offline folder"),
+        ToolRow("Note + reminder", "File note with reminder", Icons.Default.NoteAlt, "Note + reminder"),
+        ToolRow("Folder comments", "Shared folder comments", Icons.Default.Comment, "Folder comments"),
+        ToolRow("Auto subtitle", "Create video subtitles", Icons.Default.Subtitles, "Auto subtitle"),
+        ToolRow("Background change", "Change photo background", Icons.Default.Wallpaper, "Background change"),
+        ToolRow("Phone migration", "Move TeleCloud to new phone", Icons.Default.SwapHoriz, "Phone migration"),
+        ToolRow("Memories", "On this day, past years", Icons.Default.AutoStories, "Memories"),
+        ToolRow("Screenshots", "Auto screenshots folder", Icons.Default.Screenshot, "Screenshots"),
+        ToolRow("Smaller video copy", "Large video, smaller copy, original kept", Icons.Default.VideoSettings, "Smaller video copy"),
+        ToolRow("Resume position", "Continue videos where you left", Icons.Default.PlayCircle, "Resume position"),
+        ToolRow("Phone restore", "Restore TeleCloud on new phone", Icons.Default.Restore, "Phone restore"),
+        ToolRow("Family album", "Shared family album", Icons.Default.FamilyRestroom, "Family album"),
+        ToolRow("QR print card", "Printable QR card PDF", Icons.Default.Print, "QR print card"),
+        ToolRow("Weekly report", "Weekly backup report", Icons.Default.Assessment, "Weekly report"),
+        ToolRow("NID / passport", "Identity documents folder", Icons.Default.Badge, "NID / passport"),
+        ToolRow("Receipt expense", "Receipts and expense total", Icons.Default.Receipt, "Receipt expense"),
+        ToolRow("Backup guard", "Low battery pause + data saver", Icons.Default.BatterySaver, "Backup guard"),
+        ToolRow("Fingerprint lock", "Fingerprint folder lock", Icons.Default.Fingerprint, "Fingerprint lock"),
+        ToolRow("Archive old files", "Zip files older than X days", Icons.Default.Inventory, "Archive old files"),
+        ToolRow("Backup health", "Health score, speed, storage warning", Icons.Default.HealthAndSafety, "Backup health"),
+        ToolRow("Preview formats", "PDF, image, text preview", Icons.Default.Preview, "Preview formats"),
+        ToolRow("PDF bookmark", "PDF search + bookmark", Icons.Default.Bookmark, "PDF bookmark"),
+        ToolRow("Photo edit", "Crop and filters", Icons.Default.Tune, "Photo edit"),
+        ToolRow("Video trim", "Cut video start/end", Icons.Default.ContentCut, "Video trim"),
+        ToolRow("Audio playlist", "Music playlist", Icons.Default.QueueMusic, "Audio playlist"),
+        ToolRow("Folder size + recent", "Folder size and recent files", Icons.Default.Folder, "Folder size + recent"),
+        ToolRow("File history", "Snapshots and activity", Icons.Default.History, "File history"),
+        ToolRow("Dark schedule", "Dark mode at night auto", Icons.Default.DarkMode, "Dark schedule"),
+        ToolRow("Fingerprint app lock", "Fingerprint unlock", Icons.Default.Fingerprint, "Fingerprint app lock"),
+        ToolRow("High speed", "Performance measure", Icons.Default.Speed, "High speed"),
         ToolRow("Apps", "Installed apps, info and APK sharing", Icons.Default.PhoneAndroid, "Apps")
     )
 
@@ -861,9 +978,25 @@ fun ToolsScreen(
         // Compress and Extract have no sub-screen in the UI file: the
         // picker opens from Tools and progress shows on Tools. Downloads
         // opens its page only once a folder is granted.
+        val extraActions = listOf("Space cleaner", "Offline saved", "Image text search",
+            "Document search", "Document scanner", "One-tap organise", "WiFi transfer",
+            "Batch rename", "Tags + favourites", "Transfer queue", "Storage chart",
+            "AI image search", "Auto album", "Location album", "Version history",
+            "Smart backup", "Offline folder", "Note + reminder", "Folder comments",
+            "Auto subtitle", "Background change", "Phone migration",
+            "Memories", "Screenshots", "Smaller video copy", "Resume position",
+            "Phone restore", "Family album", "QR print card", "Weekly report",
+            "NID / passport", "Receipt expense", "Backup guard", "Fingerprint lock",
+            "Archive old files",
+            "Backup health", "Preview formats", "PDF bookmark", "Photo edit",
+            "Video trim", "Audio playlist", "Folder size + recent", "File history",
+            "Dark schedule", "Fingerprint app lock", "High speed",
+            "Image to PDF", "Video to audio", "Password ZIP")
+        if (action in extraActions) extraSheet = action
         page = when (action) {
             "Compress", "Extract" -> null
             "Downloads" -> null
+            in extraActions -> null
             else -> action
         }
         when (action) {
@@ -1327,6 +1460,60 @@ fun ToolsScreen(
         }
     }
 
+    SpaceCleanerSheet(extraSheet == "Space cleaner") { extraSheet = null }
+    OfflineSavedSheet(extraSheet == "Offline saved") { extraSheet = null }
+    OcrSheet(extraSheet == "Image text search", false) { extraSheet = null }
+    OcrSheet(extraSheet == "Document scanner", true) { extraSheet = null }
+    DocumentSearchSheet(extraSheet == "Document search") { extraSheet = null }
+    OrganiseSheet(extraSheet == "One-tap organise") { extraSheet = null }
+    WifiTransferSheet(extraSheet == "WiFi transfer") { extraSheet = null }
+    BatchRenameSheet(extraSheet == "Batch rename") { extraSheet = null }
+    TagsFavouriteSheet(extraSheet == "Tags + favourites") { extraSheet = null }
+    TransferQueueSheet(extraSheet == "Transfer queue") { extraSheet = null }
+    StorageChartSheet(extraSheet == "Storage chart") { extraSheet = null }
+    ImageToPdfSheet(extraSheet == "Image to PDF") { extraSheet = null }
+    VideoToAudioSheet(extraSheet == "Video to audio") { extraSheet = null }
+    PasswordZipSheet(extraSheet == "Password ZIP") { extraSheet = null }
+
+    AiImageSearchSheet(extraSheet == "AI image search") { extraSheet = null }
+    AutoAlbumSheet(extraSheet == "Auto album", false) { extraSheet = null }
+    AutoAlbumSheet(extraSheet == "Location album", true) { extraSheet = null }
+    VersionHistorySheet(extraSheet == "Version history") { extraSheet = null }
+    SmartBackupSheet(extraSheet == "Smart backup") { extraSheet = null }
+    OfflineFolderSheet(extraSheet == "Offline folder") { extraSheet = null }
+    NoteReminderSheet(extraSheet == "Note + reminder") { extraSheet = null }
+    SharedCommentSheet(extraSheet == "Folder comments") { extraSheet = null }
+    AutoSubtitleSheet(extraSheet == "Auto subtitle") { extraSheet = null }
+    BackgroundChangeSheet(extraSheet == "Background change") { extraSheet = null }
+    PhoneMigrationSheet(extraSheet == "Phone migration") { extraSheet = null }
+
+    MemoriesSheet(extraSheet == "Memories") { extraSheet = null }
+    ScreenshotsSheet(extraSheet == "Screenshots") { extraSheet = null }
+    SmallerVideoSheet(extraSheet == "Smaller video copy") { extraSheet = null }
+    ResumeSheet(extraSheet == "Resume position") { extraSheet = null }
+
+    PhoneRestoreSheet(extraSheet == "Phone restore") { extraSheet = null }
+    FamilyAlbumSheet(extraSheet == "Family album") { extraSheet = null }
+    QrPrintCardSheet(extraSheet == "QR print card") { extraSheet = null }
+    WeeklyReportSheet(extraSheet == "Weekly report") { extraSheet = null }
+    IdentityFolderSheet(extraSheet == "NID / passport") { extraSheet = null }
+    ReceiptExpenseSheet(extraSheet == "Receipt expense") { extraSheet = null }
+    BackupGuardSheet(extraSheet == "Backup guard") { extraSheet = null }
+    FingerprintLockSheet(extraSheet == "Fingerprint lock") { extraSheet = null }
+    ArchiveOldSheet(extraSheet == "Archive old files") { extraSheet = null }
+
+    BackupHealthSheet(extraSheet == "Backup health") { extraSheet = null }
+    PreviewFormatsSheet(extraSheet == "Preview formats") { extraSheet = null }
+    PdfSearchBookmarkSheet(extraSheet == "PDF bookmark") { extraSheet = null }
+    PhotoEditSheet(extraSheet == "Photo edit") { extraSheet = null }
+    VideoTrimSheet(extraSheet == "Video trim") { extraSheet = null }
+    AudioPlaylistSheet(extraSheet == "Audio playlist") { extraSheet = null }
+    FolderSizeRecentSheet(extraSheet == "Folder size + recent") { extraSheet = null }
+    FileHistorySheet(extraSheet == "File history") { extraSheet = null }
+    DarkScheduleSheet(extraSheet == "Dark schedule") { extraSheet = null }
+    FingerprintAppLockSheet(extraSheet == "Fingerprint app lock") { extraSheet = null }
+    PerformanceSheet(extraSheet == "High speed") { extraSheet = null }
+
     if (compressSheetOpen) {
         TcBottomSheetDialog(onDismiss = { compressSheetOpen = false }) {
             Text(
@@ -1359,13 +1546,23 @@ fun ToolsScreen(
                 compressSheetOpen = false
                 compressPicker.launch(arrayOf("*/*"))
             }
-            ToolActRow(
-                Icons.Default.Archive, "GZIP", "Compress one file"
-            ) {
-                compressFormat = ArchiveFormat.GZ
-                compressSheetOpen = false
-                compressPicker.launch(arrayOf("*/*"))
+            listOf(
+                ArchiveFormat.GZ to "Compress one file",
+                ArchiveFormat.SEVEN_Z to "7z archive, strong compression",
+                ArchiveFormat.TAR_XZ to "Tar with XZ compression",
+                ArchiveFormat.TAR_BZ2 to "Tar with BZIP2 compression",
+                ArchiveFormat.XZ to "Compress one file with XZ",
+                ArchiveFormat.BZ2 to "Compress one file with BZIP2"
+            ).forEach { (format, subtitle) ->
+                ToolActRow(Icons.Default.Archive, format.label, subtitle) {
+                    compressFormat = format
+                    compressSheetOpen = false
+                    compressPicker.launch(arrayOf("*/*"))
+                }
             }
+            Text("RAR can be extracted; creating RAR is not supported (proprietary format).",
+                color = TcMutedNow, fontSize = 12.5.sp,
+                modifier = Modifier.padding(top = 10.dp))
         }
     }
 }

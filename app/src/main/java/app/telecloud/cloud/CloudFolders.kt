@@ -1711,7 +1711,8 @@ private fun FolderCard(
     onEdit: () -> Unit,
     onChangeColour: () -> Unit = {},
     onMove: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onShare: (() -> Unit)? = null
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     // HTML .fcard:active scale .965, transform .16s ease.
@@ -1783,6 +1784,10 @@ private fun FolderCard(
                     Icon(Icons.Default.MoreVert, "Folder options", modifier = Modifier.size(19.dp))
                 }
                 TcOriginMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (onShare != null) {
+                        DropdownMenuItem(text = { Text("Link + QR") },
+                            onClick = { menuOpen = false; onShare() })
+                    } else {
                     DropdownMenuItem(
                         text = { Text(if (folder.starred) "Unstar" else "Star") },
                         onClick = { menuOpen = false; onToggleStar() }
@@ -1791,6 +1796,7 @@ private fun FolderCard(
                     DropdownMenuItem(text = { Text("Change colour") }, onClick = { menuOpen = false; onChangeColour() })
                     DropdownMenuItem(text = { Text("Move") }, onClick = { menuOpen = false; onMove() })
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menuOpen = false; onDelete() })
+                    }
                 }
             }
         }
@@ -1848,6 +1854,12 @@ internal fun TelegramChatFolderCard(
     val color = TeleCloudFolderPalette[
         (chat.chatId.hashCode() and Int.MAX_VALUE) % TeleCloudFolderPalette.size
     ]
+    val context = LocalContext.current
+    var shareOpen by remember { mutableStateOf(false) }
+    var expiryDays by remember { mutableIntStateOf(0) }
+    var shareLink by remember { mutableStateOf<StoredShareLink?>(null) }
+    var shareLoading by remember { mutableStateOf(false) }
+    var shareError by remember { mutableStateOf<String?>(null) }
     FolderCard(
         folder = TeleCloudFolder("chat-${chat.chatId}", chat.title, color),
         childCount = 0, modifier = modifier,
@@ -1856,10 +1868,37 @@ internal fun TelegramChatFolderCard(
             chat.fileCount == 1 -> "${chat.kind} · 1 file"
             else -> "${chat.kind} · ${chat.fileCount} files"
         },
-        showMenu = false, photoPath = chat.photoPath,
+        showMenu = true, photoPath = chat.photoPath,
         photoFileId = chat.photoFileId, onOpen = onOpen,
-        onToggleStar = {}, onEdit = {}, onMove = {}, onDelete = {}
+        onToggleStar = {}, onEdit = {}, onMove = {}, onDelete = {},
+        onShare = { shareOpen = true }
     )
+    if (shareOpen) {
+        ShareLinkSheet(
+            visible = true, title = chat.title, link = shareLink?.url,
+            loading = shareLoading, error = shareError,
+            note = "Invite link joins this " + chat.kind.lowercase() +
+                ". No expiry, password or one-time limit. Revoke anytime.",
+            expiryDays = expiryDays, onExpiryDays = { expiryDays = it; shareLink = null },
+            onCreate = {
+                shareLoading = true; shareError = null
+                TelegramShareLinks.inviteLink(context, chat.chatId, chat.title, expiryDays) { link, err ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        shareLoading = false; shareLink = link; shareError = err
+                    }
+                }
+            },
+            onRevoke = shareLink?.let { stored -> {
+                TelegramShareLinks.revoke(context, stored) { ok, err ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (ok) { shareLink = null; TcToaster.show("Link revoked") }
+                        else shareError = err
+                    }
+                }
+            } },
+            onDismiss = { shareOpen = false }
+        )
+    }
 }
 
 /**
@@ -2641,6 +2680,11 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
 
     fun checkPin(value: String) {
         if (unlocking || verifying) return
+        val pinGuard = PinAttemptStore(context, "vault")
+        if (hasPin && pinGuard.lockedRemainingMs() > 0) {
+            pin = ""; status = "Too many wrong PINs. " + PinLockout.label(pinGuard.lockedRemainingMs())
+            return
+        }
         if (!hasPin) {
             val first = firstPin
             if (first == null) {
@@ -2682,8 +2726,10 @@ private fun VaultPinPad(onCancel: () -> Unit, onUnlocked: (ByteArray) -> Unit) {
             val vaultKey = withContext(Dispatchers.Default) { tryUnlockVault(context, value) }
             verifying = false
             if (vaultKey != null) {
+                pinGuard.recordSuccess()
                 finishUnlock(vaultKey)
             } else {
+                pinGuard.recordFailure()
                 pin = ""
                 status = "Wrong PIN. Try again"
             }

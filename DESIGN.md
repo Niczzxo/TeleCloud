@@ -70,3 +70,35 @@ and shown in headers/onboarding. No other brand mark is introduced.
 - Example 1: Arc Search compact-button search expand (trigger: tap search pill; anchor: pill origin; settling: spring grow + icon nudge, reduced-motion = instant). Adapted: TcSearchPill press-scale grow, Home pill navigates to Search.
 - Example 2: Airbnb/Netflix pill-tab glide (trigger: tab tap; anchor: selected pill; settling: 460ms cubic offset/width glide + label cross-fade). Adapted: bottom-nav pill in UiTheme.kt with logo-blue ring flash.
 - Local source: ~/workspace/open-ui/AI.md + guides/index.json. Touch/keyboard/reduced-motion: animations-off gives instant final state (LocalTcAnimationsEnabled); device test pending.
+
+## v0.5.4
+Share sheet: QR card, copy/share/open, expiry chips, skeleton handoff, magnetic copy, hold-to-revoke, liquid heart. Motion tokens TcMotion, spacing TcSpacing, haptics on shared pressables.
+QR scanner: top Scan option in Link + QR sheet, Camera2 + ZXing decode, graceful camera permission, result opens in app.
+
+## v0.5.4 final additions
+- QR: logo centre, coloured/dark-light preview card, multi-file QR album prev/next,
+  scan saves to history, save QR image, favourite heart, share QR card, folder QR,
+  WiFi/contact QR, gallery QR read, direct open/download from viewer. No expiry,
+  password or one-time limits imposed; folder invite revocable anytime.
+- Tools: duplicate finder + large files (existing) plus space cleaner, offline saved,
+  image text search OCR, document content search, document scanner + OCR extract,
+  one-tap organise with undo, WiFi phone-PC transfer (token link + QR, same WiFi),
+  Trash/recycle restore (existing), batch rename, tags + favourite folders,
+  transfer queue pause/resume, storage chart, image to PDF, video to audio extract,
+  password ZIP (AES-256). No widget added.
+
+- Future on-device: AI image search labels/OCR/people link, auto album date/place,
+  location album GPS sections + pins list with graceful media-location permission,
+  version history snapshots, smart backup changed-only hash manifest, offline folder,
+  file note reminder, shared folder comments (local, sync partial), video subtitle
+  .srt creator (speech model partial), photo background change (simple edge replace,
+  complex edges partial), one-click phone migration export/import. No API used.
+
+- More tools: memories day, screenshots auto folder, smaller video copy (original kept),
+  resume last position, phone restore, family shared album, QR print card PDF,
+  weekly backup report, NID/passport auto folder, receipt expense, duplicate cleanup,
+  low-battery backup pause, data saver, fingerprint folder lock, archive old files,
+  backup health + upload speed + storage warning, preview formats, PDF bookmark,
+  photo edit crop/filter, video trim, audio playlist, folder size + recent,
+  file history, dark schedule, fingerprint app lock, high-speed performance measure.
+  Performance: lazy lists, downscaled previews, hash dedupe, changed-only backup.

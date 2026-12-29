@@ -1317,6 +1317,25 @@ fun PeopleScreen(onBack: () -> Unit) {
                         }
                     }
                 } else {
+                    people.firstOrNull { it.group.uncertain }?.let { uncertain ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                                .background(TcSkeletonNow)
+                                .pressScaleClick(onClick = { selectedFaceIds = uncertain.group.faceIds })
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.HelpOutline, null, tint = TcBlue)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Uncertain", fontWeight = FontWeight.SemiBold, color = TcInkNow)
+                                Text("${uncertain.photos.size} photos need a closer look. Nothing is deleted.",
+                                    color = TcMutedNow, fontSize = 12.5.sp)
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = TcMutedNow)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         state = peopleGridState,

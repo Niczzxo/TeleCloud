@@ -1564,6 +1564,7 @@ fun VideoViewerScreen(
             val b = currentSettings.abPointBMs
             if (a != null && b != null && positionMs >= b) seekTo(a)
             currentOnPositionChange(positionMs)
+            if (positionMs > 3000) ResumeStore.save(context, item.uri.toString(), positionMs)
             if (currentSettings.keepAudioInBackground) PlaybackHub.refresh()
             delay(200)
         }
@@ -1741,9 +1742,11 @@ fun VideoViewerScreen(
                                         .setSpeed(currentSettings.speed.coerceIn(0.25f, 4f))
                                         .setPitch(currentSettings.pitch.coerceIn(0.5f, 2f))
                                 }
-                                if (currentSettings.resumeWhereLeftOff && startPositionMs > 0) {
-                                    runCatching { seekTo(startPositionMs.toInt()) }
-                                    positionMs = startPositionMs
+                                val resumeMs = if (startPositionMs > 0) startPositionMs
+                                    else ResumeStore.load(ctx, item.uri.toString())
+                                if (currentSettings.resumeWhereLeftOff && resumeMs > 0) {
+                                    runCatching { seekTo(resumeMs.toInt()) }
+                                    positionMs = resumeMs
                                 }
                                 if (currentSettings.rotateToMatchVideo &&
                                     player.videoWidth > 0 && player.videoHeight > 0

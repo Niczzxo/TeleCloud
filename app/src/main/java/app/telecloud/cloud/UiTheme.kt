@@ -119,6 +119,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -237,6 +239,11 @@ val TcSpringEasing = CubicBezierEasing(0.34f, 1.45f, 0.4f, 1f)
 /** Animations setting, provided at the app root so press scale, shimmer and
  *  chip colour changes honour the Tools/Settings toggle everywhere. */
 val LocalTcAnimationsEnabled = compositionLocalOf { true }
+/** Motion tokens: smooth HTML timings, never fast/snappy. */
+object TcMotion {
+    const val PRESS_MS = 160; const val MICRO_MS = 250; const val SHEET_MS = 440
+    const val NAV_MS = 460; const val PAGE_MS = 340; const val QR_MS = 380
+}
 
 /** Dark theme flag. Provide at the app root (coordinator) once a dark
  *  setting exists; every component here reads it. Default light. */
@@ -862,6 +869,7 @@ fun Modifier.tcPressableGlass(
     val interaction = interactionSource ?: ownInteraction
     val pressed by interaction.collectIsPressedAsState()
     val animationsEnabled = LocalTcAnimationsEnabled.current
+    val haptics = LocalHapticFeedback.current
     val scale by animateFloatAsState(
         if (pressed && animationsEnabled && enabled) pressedScale else 1f,
         tween(
@@ -879,7 +887,10 @@ fun Modifier.tcPressableGlass(
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .clickable(
             interactionSource = interaction, indication = null, enabled = enabled
-        ) { onClick() }
+        ) {
+            if (animationsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onClick()
+        }
 }
 
 /** Card press scale animation, matching the reference motion. */

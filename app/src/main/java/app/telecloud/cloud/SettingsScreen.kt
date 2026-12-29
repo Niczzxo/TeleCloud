@@ -76,18 +76,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("responsibility_shown", false)
         set(value) = prefs.edit().putBoolean("responsibility_shown", value).apply()
 
-    /** App lock PIN is stored only as a salted SHA-256 hash. */
+    /** App lock PIN: PBKDF2 record (PinSecurity), legacy migrates. */
     fun setAppLockPin(pin: String?) {
-        if (pin == null) {
-            prefs.edit().remove("app_lock_pin_hash").apply()
-        } else {
-            prefs.edit().putString("app_lock_pin_hash", appLockPinHash(pin)).apply()
-        }
+        if (pin == null) prefs.edit().remove("app_lock_pin_hash").apply()
+        else prefs.edit().putString("app_lock_pin_hash", PinSecurity.newRecord(pin)).apply()
     }
-
     fun checkAppLockPin(pin: String): Boolean {
         val stored = prefs.getString("app_lock_pin_hash", null) ?: return false
-        return stored == appLockPinHash(pin)
+        val ok = PinSecurity.verify(pin, stored)
+        if (ok && PinSecurity.isLegacy(stored)) setAppLockPin(pin)
+        return ok
     }
 
     fun backgroundBrush(dark: Boolean = false): Brush = if (dark) {
@@ -101,10 +99,6 @@ class AppSettings(context: Context) {
     }
 }
 
-private fun appLockPinHash(pin: String): String =
-    MessageDigest.getInstance("SHA-256")
-        .digest("telecloud_app_lock:$pin".toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -705,23 +699,32 @@ fun SettingsScreen(
     if (pinStep != null) {
         val confirming = pinStep == "confirm"
         fun submitPin() {
+            val pinGuard = PinAttemptStore(context, "app_lock")
+            if ((pinStep == "locknow" || pinStep == "off") && pinGuard.lockedRemainingMs() > 0) {
+                toast("Too many wrong PINs. " + PinLockout.label(pinGuard.lockedRemainingMs()))
+                pinEntry = ""; return
+            }
             when {
                 pinStep == "locknow" -> {
                     if (settings.checkAppLockPin(pinEntry)) {
+                        pinGuard.recordSuccess()
                         pinStep = null; pinEntry = ""; firstPin = ""
                         toast("Unlocked")
                     } else {
+                        pinGuard.recordFailure()
                         toast("Wrong PIN, try again")
                         pinEntry = ""
                     }
                 }
                 pinStep == "off" -> {
                     if (settings.checkAppLockPin(pinEntry)) {
+                        pinGuard.recordSuccess()
                         appLock = false; settings.appLock = false
                         settings.setAppLockPin(null)
                         pinStep = null; pinEntry = ""; firstPin = ""
                         toast("App lock off")
                     } else {
+                        pinGuard.recordFailure()
                         toast("Wrong PIN, try again")
                         pinEntry = ""
                     }
@@ -879,6 +882,8 @@ private fun SettingsInfoPage(
     val palette = tcCurrentPalette()
     var supportText by remember { mutableStateOf("") }
     var fileLinkSheetOpen by remember { mutableStateOf(false) }
+    var selectedShareLink by remember { mutableStateOf<StoredShareLink?>(null) }
+    var qrToolsOpen by remember { mutableStateOf(false) }
     // Real alternative while file links need a backend: share the
     // picked file itself through Android, no fake link is created.
     val shareFilePicker = rememberLauncherForActivityResult(
@@ -1044,10 +1049,18 @@ private fun SettingsInfoPage(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                EmptyState(
-                    Icons.Default.Link, "No share links",
-                    "Create one to share a cloud file."
-                )
+                val storedLinks = remember(fileLinkSheetOpen) { ShareLinkStore.list(context) }
+                if (storedLinks.isEmpty()) {
+                    EmptyState(Icons.Default.Link, "No share links",
+                        "Open a cloud file or folder and tap Link + QR.")
+                } else {
+                    storedLinks.forEach { stored ->
+                        SettingsActRow(Icons.Default.QrCode2, stored.title,
+                            stored.kind + " · " + ShareLinkLogic.expiryLabel(stored.expiryEpochSeconds)) {
+                            selectedShareLink = stored
+                        }
+                    }
+                }
             }
         }
     }
@@ -1061,13 +1074,20 @@ private fun SettingsInfoPage(
                 fontWeight = FontWeight.ExtraBold, color = palette.ink
             )
             Text(
-                "File links are not available yet. Anyone with the link " +
-                    "can download needs a TeleCloud server or bot to host " +
-                    "the link, and this build has neither. Share the file " +
-                    "itself instead.",
+                "Open a cloud file and tap Link + QR for its Telegram " +
+                    "message link, or a folder menu for an invite link " +
+                    "with expiry and revoke. Private file links only " +
+                    "open for Telegram members of that folder.",
                 fontSize = 15.5.sp, lineHeight = 22.sp, color = palette.muted,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
+            SettingsActRow(
+                Icons.Default.QrCode2, "QR tools",
+                "WiFi QR, contact QR, read QR from gallery"
+            ) {
+                fileLinkSheetOpen = false
+                qrToolsOpen = true
+            }
             SettingsActRow(
                 Icons.Default.Share, "Share a file",
                 "Send the file with any app"
@@ -1079,6 +1099,24 @@ private fun SettingsInfoPage(
                 fileLinkSheetOpen = false
             }
         }
+    }
+    QrToolsSheet(visible = qrToolsOpen, onDismiss = { qrToolsOpen = false })
+    selectedShareLink?.let { stored ->
+        ShareLinkSheet(
+            visible = true, title = stored.title, link = stored.url,
+            loading = false, error = null,
+            note = stored.kind + " · " + ShareLinkLogic.expiryLabel(stored.expiryEpochSeconds),
+            onRevoke = {
+                TelegramShareLinks.revoke(context, stored) { ok, err ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (ok) { selectedShareLink = null; TcToaster.show("Link revoked") }
+                        else TcToaster.show(err ?: "Could not revoke link")
+                    }
+                }
+            },
+            onDismiss = { selectedShareLink = null },
+            album = ShareLinkStore.list(context)
+        )
     }
 }
 

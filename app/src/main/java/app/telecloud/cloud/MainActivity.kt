@@ -151,9 +151,19 @@ class MainActivity : ComponentActivity() {
             IntentFilter(PipController.ACTION_TOGGLE),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        handleShareDeepLink(intent)
         setContent { TeleCloudApp() }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent); handleShareDeepLink(intent)
+    }
+    private fun handleShareDeepLink(intent: Intent?) {
+        val target = ShareLinkLogic.parseDeepLink(intent?.dataString) ?: return
+        TcLog.i("share_deep_link_open")
+        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))) }
+        catch (_: Exception) { TcLog.w("share_deep_link_no_app") }
+    }
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipToggleReceiver) }
         super.onDestroy()

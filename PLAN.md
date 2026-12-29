@@ -55,3 +55,34 @@ skills -> skill-follow checklist -> build -> self-QA -> test -> release
 -> report with file/link, pass/fail per checklist item, honest
 remaining list. Daily CEO report and Monday weekly review cover
 TeleCloud alongside other sectors.
+
+## v0.5.4
+v0.5.4 done pending device test; next stable signing, androidTest, R8 audit.
+
+## v0.5.4 final additions
+- QR: logo centre, coloured/dark-light preview card, multi-file QR album prev/next,
+  scan saves to history, save QR image, favourite heart, share QR card, folder QR,
+  WiFi/contact QR, gallery QR read, direct open/download from viewer. No expiry,
+  password or one-time limits imposed; folder invite revocable anytime.
+- Tools: duplicate finder + large files (existing) plus space cleaner, offline saved,
+  image text search OCR, document content search, document scanner + OCR extract,
+  one-tap organise with undo, WiFi phone-PC transfer (token link + QR, same WiFi),
+  Trash/recycle restore (existing), batch rename, tags + favourite folders,
+  transfer queue pause/resume, storage chart, image to PDF, video to audio extract,
+  password ZIP (AES-256). No widget added.
+
+- Future on-device: AI image search labels/OCR/people link, auto album date/place,
+  location album GPS sections + pins list with graceful media-location permission,
+  version history snapshots, smart backup changed-only hash manifest, offline folder,
+  file note reminder, shared folder comments (local, sync partial), video subtitle
+  .srt creator (speech model partial), photo background change (simple edge replace,
+  complex edges partial), one-click phone migration export/import. No API used.
+
+- More tools: memories day, screenshots auto folder, smaller video copy (original kept),
+  resume last position, phone restore, family shared album, QR print card PDF,
+  weekly backup report, NID/passport auto folder, receipt expense, duplicate cleanup,
+  low-battery backup pause, data saver, fingerprint folder lock, archive old files,
+  backup health + upload speed + storage warning, preview formats, PDF bookmark,
+  photo edit crop/filter, video trim, audio playlist, folder size + recent,
+  file history, dark schedule, fingerprint app lock, high-speed performance measure.
+  Performance: lazy lists, downscaled previews, hash dedupe, changed-only backup.

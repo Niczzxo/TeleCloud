@@ -967,6 +967,20 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     "Tap Resume or Sync now to continue."
             return Result.success()
         }
+        val guardPrefs = applicationContext.getSharedPreferences(
+            "telecloud_autosync", android.content.Context.MODE_PRIVATE)
+        if (guardPrefs.getBoolean("low_battery_pause", true)) {
+            val battery = applicationContext.getSystemService(
+                android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val level = battery.getIntProperty(
+                android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (ToolsExtra5Logic.shouldPauseForBattery(level, battery.isCharging, true)) {
+                store.lastStatus =
+                    "Backup paused: battery $level%. Pending files kept, " +
+                        "backup resumes when charging."
+                return Result.success()
+            }
+        }
         val access = mediaAccess(applicationContext)
         if (!access.anyAccess) {
             // Toggle stays ON; only the status changes.
