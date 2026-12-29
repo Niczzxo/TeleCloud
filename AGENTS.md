@@ -114,3 +114,6 @@ v0.5.4 scope locked rules unchanged; micro 10 report each release.
 - Not device-verified until owner confirms on Mi 11 Lite.
 - Archive tools: file save copy, ZIP/RAR/7z/TAR extract, compress, password ZIP, split into parts and merge parts in name order (Tools > File save · Split · Merge, Organise hub).
 - Future lab: 25 futuristic ideas in Tools with honest Working/Partial/Needs-device-or-backend status; summarizer and time-capsule note work locally, the rest are labelled partials, never faked.
+
+## v0.5.7 Nearby Share
+TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/Decline, 64 KB streaming for big files, progress with speed, .part resume from receiver offset, Bluetooth/Wi-Fi/Location + runtime permission prompts. Saved to Download/TeleCloudNearby. Not device-verified until owner confirms on Mi 11 Lite with a second phone.

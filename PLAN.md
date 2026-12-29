@@ -108,3 +108,6 @@ v0.5.4 done pending device test; next stable signing, androidTest, R8 audit.
   haptic test. No new library, no API.
 - Not device-verified until owner confirms on Mi 11 Lite.
 - Future lab: 25 futuristic ideas in Tools with honest Working/Partial/Needs-device-or-backend status; summarizer and time-capsule note work locally, the rest are labelled partials, never faked.
+
+## v0.5.7 Nearby Share
+TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/Decline, 64 KB streaming for big files, progress with speed, .part resume from receiver offset, Bluetooth/Wi-Fi/Location + runtime permission prompts. Saved to Download/TeleCloudNearby. Not device-verified until owner confirms on Mi 11 Lite with a second phone.

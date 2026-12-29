@@ -950,6 +950,7 @@ fun ToolsScreen(
         ToolRow("Family album", "Shared family album", Icons.Default.FamilyRestroom, "Family album"),
         ToolRow("QR print card", "Printable QR card PDF", Icons.Default.Print, "QR print card"),
         ToolRow("QR share", "WiFi/contact QR, share card, read from gallery", Icons.Default.QrCode2, "QR share"),
+        ToolRow("Nearby Share", "TeleCloud to TeleCloud, big files, resume", Icons.Default.NearMe, "Nearby Share"),
         ToolRow("Weekly report", "Weekly backup report", Icons.Default.Assessment, "Weekly report"),
         ToolRow("NID / passport", "Identity documents folder", Icons.Default.Badge, "NID / passport"),
         ToolRow("Receipt expense", "Receipts and expense total", Icons.Default.Receipt, "Receipt expense"),
@@ -994,7 +995,7 @@ fun ToolsScreen(
             "File save · Split · Merge"
         ),
         "Share & transfer" to listOf(
-            "QR share", "WiFi transfer", "Password ZIP",
+            "Nearby Share", "QR share", "WiFi transfer", "Password ZIP",
             "QR print card", "Image to PDF", "Video to audio"
         ),
         "Media tools" to listOf(
@@ -1037,7 +1038,7 @@ fun ToolsScreen(
             "Backup health", "Preview formats", "PDF bookmark", "Photo edit",
             "Video trim", "Audio playlist", "Folder size + recent", "File history",
             "Dark schedule", "Fingerprint app lock", "High speed",
-            "Image to PDF", "Video to audio", "Password ZIP", "QR share",
+            "Image to PDF", "Video to audio", "Password ZIP", "QR share", "Nearby Share",
             "Widget shortcut", "More ideas",
             "File save · Split · Merge", "Future lab")
         if (action in extraActions) extraSheet = action
@@ -1681,6 +1682,7 @@ fun ToolsScreen(
         "Fingerprint app lock" -> FingerprintAppLockSheet(true) { extraSheet = null }
         "High speed" -> PerformanceSheet(true) { extraSheet = null }
         "QR share" -> QrToolsSheet(true) { extraSheet = null }
+        "Nearby Share" -> NearbyShareSheet(true) { extraSheet = null }
         "Widget shortcut" -> WidgetShortcutSheet(true) { extraSheet = null }
         "More ideas" -> MoreIdeasSheet(true) { extraSheet = null }
         "File save · Split · Merge" -> ArchiveSplitMergeSheet(true) { extraSheet = null }

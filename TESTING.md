@@ -106,3 +106,6 @@ QR scanner: top Scan option in Link + QR sheet, Camera2 + ZXing decode, graceful
   haptic test. No new library, no API.
 - Not device-verified until owner confirms on Mi 11 Lite.
 - Archive tools: file save copy, ZIP/RAR/7z/TAR extract, compress, password ZIP, split into parts and merge parts in name order (Tools > File save · Split · Merge, Organise hub).
+
+## v0.5.7 Nearby Share
+TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/Decline, 64 KB streaming for big files, progress with speed, .part resume from receiver offset, Bluetooth/Wi-Fi/Location + runtime permission prompts. Saved to Download/TeleCloudNearby. Not device-verified until owner confirms on Mi 11 Lite with a second phone.

@@ -117,3 +117,6 @@ App-lock PBKDF2 210k salted, legacy migrate, exponential lockout app+vault, TcLo
   checklists, link checker, colour palette, date planner, clipboard clear,
   haptic test. No new library, no API.
 - Not device-verified until owner confirms on Mi 11 Lite.
+
+## v0.5.7 Nearby Share
+TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/Decline, 64 KB streaming for big files, progress with speed, .part resume from receiver offset, Bluetooth/Wi-Fi/Location + runtime permission prompts. Saved to Download/TeleCloudNearby. Not device-verified until owner confirms on Mi 11 Lite with a second phone.
