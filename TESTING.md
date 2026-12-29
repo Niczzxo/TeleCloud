@@ -131,3 +131,5 @@ TeleCloud app-to-app Nearby Share: NSD discovery on same Wi-Fi, receiver Accept/
 - Not device-verified until owner confirms on Mi 11 Lite.
 
 - v0.6.5: in-app document viewer (PDF/text/code, UI-file pager/zoom/share/star), Starred files list/grid (device+cloud+folders), Vault recovery key (create/copy/regenerate + forgot-PIN reset), Gallery viewer same-day scope, People scan all photos in 300-batches (no 300 cap).
+
+- v0.6.6: bottom nav backdrop blur removed (opaque glass), backup toggles UI switch 54x32/48dp rows, folder toggles collapsed; extra-options audit in your_files/telecloud-extra-options-audit.md.

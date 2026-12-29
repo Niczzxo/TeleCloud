@@ -2258,27 +2258,16 @@ fun TcFloatingBottomNav(
                 borderColor = navBorder
             )
     ) {
-        // True backdrop blur of the content scrolling underneath plus
-        // the glass fill, background layer only. Falls back to the
-        // near-opaque fill below API 31 or before the backdrop source
-        // is wired in MainActivity.
-        TcBackdropBlurLayer(
-            shape = CircleShape,
-            fillColors = palette.navGlass,
-            fallbackFillColors = if (palette.dark) {
-                listOf(
-                    Color(0xFF344256).copy(alpha = 0.92f),
-                    Color(0xFF141C2A).copy(alpha = 0.96f)
+        // No backdrop blur under/inside the bottom nav (Rafsan
+        // 2026-12-30): opaque glass fill only, so no blur strip
+        // shows above the nav and scrolling stays smooth.
+        Box(
+            Modifier.matchParentSize().clip(CircleShape).background(
+                Brush.verticalGradient(
+                    if (palette.dark) listOf(Color(0xFF344256), Color(0xFF141C2A))
+                    else listOf(Color(0xFFFCFEFB), Color(0xFFFCFEFB))
                 )
-            } else {
-                listOf(
-                    Color(0xFFFCFEFB).copy(alpha = 0.94f),
-                    Color(0xFFFCFEFB).copy(alpha = 0.94f)
-                )
-            },
-            modifier = Modifier.matchParentSize(),
-            blurRadius = 14.dp,
-            saturation = 1.5f
+            )
         )
         Box(Modifier.matchParentSize().border(1.dp, navBorder, CircleShape))
         BoxWithConstraints(Modifier.fillMaxSize().padding(TcBottomNavGeometry.padding)) {

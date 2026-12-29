@@ -1758,7 +1758,7 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Switch(checked = enabled, onCheckedChange = { turnOn ->
+                    TcSwitch(checked = enabled, width = 54.dp, height = 32.dp, knobSize = 26.dp, onCheckedChange = { turnOn ->
                         // Toggling ON immediately enqueues and starts a
                         // forced catch-up. Toggling OFF pauses uploads
                         // and keeps the pending count.
@@ -1937,9 +1937,9 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                 Triple("Videos", backupVideos, 1),
                 Triple("Music", backupMusic, 2)
             ).forEach { (label, checked, which) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f), fontSize = 14.sp)
-                    Switch(checked = checked, onCheckedChange = { on ->
+                    TcSwitch(checked = checked, width = 54.dp, height = 32.dp, knobSize = 26.dp, onCheckedChange = { on ->
                         when (which) {
                             0 -> { backupPhotos = on; store.backupPhotos = on }
                             1 -> { backupVideos = on; store.backupVideos = on }
@@ -1956,10 +1956,14 @@ fun AutoSyncCard(telegramConnected: Boolean, onConnectTelegram: () -> Unit) {
                     "Folders" + if (selectedFolders.isEmpty()) " (all)" else " (${selectedFolders.size} selected)",
                     fontWeight = FontWeight.Medium, fontSize = 14.sp
                 )
-                deviceFolders.take(12).forEach { folder ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                var foldersOpen by remember { mutableStateOf(false) }
+                TextButton(onClick = { foldersOpen = !foldersOpen }) {
+                    Text(if (foldersOpen) "Hide folders" else "Choose folders", fontSize = 13.sp)
+                }
+                if (foldersOpen) deviceFolders.take(12).forEach { folder ->
+                    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(folder, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1)
-                        Switch(
+                        TcSwitch(width = 54.dp, height = 32.dp, knobSize = 26.dp,
                             checked = folder in selectedFolders,
                             onCheckedChange = { on ->
                                 selectedFolders = if (on) selectedFolders + folder else selectedFolders - folder
