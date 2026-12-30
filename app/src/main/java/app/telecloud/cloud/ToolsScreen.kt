@@ -765,8 +765,6 @@ fun ToolsScreen(
     var page by remember { mutableStateOf<String?>(null) }
     var extraSheet by remember { mutableStateOf<String?>(null) }
     var expandedSmartGroup by remember { mutableStateOf<String?>(null) }
-    // Tools was too long: every group starts collapsed, one open at a time.
-    var expandedToolsSection by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<ToolEntry>>(emptyList()) }
     var duplicateGroups by remember { mutableStateOf<List<List<ToolEntry>>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -1290,9 +1288,9 @@ fun ToolsScreen(
                         }
                     }
                 }
-                // Collapsed groups (owner: Tools too long). Headers
-                // keep the approved order/counts; tapping one opens
-                // only that group, tapping again closes it.
+                // HTML Tools: every section card is expanded, in
+                // order Clean up, Files, More tools, Smart tools.
+                // No collapsed headers (owner screenshot 2026-12-30).
                 val moreToolRows = listOf("Backup health", "WiFi transfer", "Document scanner")
                     .mapNotNull { a -> fileRows.firstOrNull { it.action == a } }
                 val smartGroupRows = smartToolGroups.map { (label, rows) ->
@@ -1317,37 +1315,22 @@ fun ToolsScreen(
                 val filesSectionRows = listOf(
                     "Downloads", "Hidden files", "Compress", "Extract", "Apps"
                 ).mapNotNull { a -> fileRows.firstOrNull { it.action == a } }
-                listOf(
-                    Triple("Clean up", cleanUpRows.size, cleanUpRows),
-                    Triple("Files", filesSectionRows.size, filesSectionRows),
-                    Triple("More tools", moreToolRows.size, moreToolRows),
-                    Triple("Smart tools", smartGroupRows.size, smartGroupRows)
-                ).forEach { (label, count, rows) ->
-                    val open = expandedToolsSection == label
-                    ToolsCollapsibleLabel(label, count, open) {
-                        expandedToolsSection = if (open) null else label
-                        if (label != "Smart tools") expandedSmartGroup = null
-                    }
-                    AnimatedVisibility(
-                        visible = open,
-                        enter = expandVertically(tween(300, easing = TcEase)) + fadeIn(tween(300, easing = TcEase)),
-                        exit = shrinkVertically(tween(240, easing = TcEase)) + fadeOut(tween(180, easing = TcEase))
-                    ) {
-                        Column {
-                            ToolCard(rows) { action ->
-                                if (action.startsWith("group:")) {
-                                    val group = action.removePrefix("group:")
-                                    expandedSmartGroup = if (expandedSmartGroup == group) null else group
-                                } else openTool(action)
-                            }
-                            if (label == "Smart tools") {
-                                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (groupLabel, groupRows) ->
-                                    ToolsSectionLabel(groupLabel)
-                                    ToolCard(groupRows, ::openTool)
-                                }
-                            }
-                        }
-                    }
+                ToolsSectionLabel("Clean up")
+                ToolCard(cleanUpRows, ::openTool)
+                ToolsSectionLabel("Files")
+                ToolCard(filesSectionRows, ::openTool)
+                ToolsSectionLabel("More tools", "${moreToolRows.size}")
+                ToolCard(moreToolRows, ::openTool)
+                ToolsSectionLabel("Smart tools", "AI \u00b7 QR \u00b7 backup")
+                ToolCard(smartGroupRows) { action ->
+                    if (action.startsWith("group:")) {
+                        val group = action.removePrefix("group:")
+                        expandedSmartGroup = if (expandedSmartGroup == group) null else group
+                    } else openTool(action)
+                }
+                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (groupLabel, groupRows) ->
+                    ToolsSectionLabel(groupLabel, "${groupRows.size}")
+                    ToolCard(groupRows, ::openTool)
                 }
                 if (status != null) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(12.dp))
@@ -1783,17 +1766,17 @@ private fun ToolActRow(
 @Composable
 private fun ToolCard(rows: List<ToolRow>, onClick: (String) -> Unit) {
     val palette = tcCurrentPalette()
-    WhiteCard(Modifier.fillMaxWidth(), radius = 27.dp) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+    WhiteCard(Modifier.fillMaxWidth(), radius = 30.dp) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
             rows.forEachIndexed { index, item ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 72.dp)
                         .pressScaleClick(pressedScale = 0.992f) { onClick(item.action) }
-                        .padding(vertical = 11.dp),
+                        .padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(42.dp).clip(CircleShape)
+                        Modifier.size(48.dp).clip(CircleShape)
                             .background(
                                 if (palette.dark) Color.White.copy(alpha = 0.12f)
                                 else Color(0xFFEEF2F6).copy(alpha = 0.8f)
@@ -1811,10 +1794,10 @@ private fun ToolCard(rows: List<ToolRow>, onClick: (String) -> Unit) {
                             modifier = Modifier.size(23.dp)
                         )
                     }
-                    Spacer(Modifier.width(13.dp))
+                    Spacer(Modifier.width(15.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(item.title, fontSize = 16.sp, color = palette.ink)
-                        Text(item.subtitle, fontSize = 12.5.sp, color = palette.muted)
+                        Text(item.title, fontSize = 17.5.sp, color = palette.ink, maxLines = 1)
+                        Text(item.subtitle, fontSize = 13.5.sp, color = palette.muted, maxLines = 1)
                     }
                     Icon(
                         Icons.Default.ChevronRight, null,
@@ -1825,7 +1808,7 @@ private fun ToolCard(rows: List<ToolRow>, onClick: (String) -> Unit) {
                 if (index != rows.lastIndex) {
                     HorizontalDivider(
                         color = TcDividerNow,
-                        modifier = Modifier.padding(start = 55.dp)
+                        modifier = Modifier.padding(start = 63.dp)
                     )
                 }
             }
@@ -2074,42 +2057,24 @@ private fun DuplicatesPage(
 }
 
 @Composable
-private fun ToolsSectionLabel(text: String) {
-    // UI file .tools-screen .seclabel h3: 15.5sp, weight 400, muted,
-    // margin 20/2/10. Signature touch: tiny logo-blue dot before label.
+private fun ToolsSectionLabel(text: String, trailing: String? = null) {
+    // HTML .tools-screen .seclabel: margin 24/2/12, h3 15.5 muted,
+    // trailing span faint 14.5 semibold, gap 8. No dot, no chevron.
     Row(
-        Modifier.padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
+        Modifier.padding(start = 2.dp, end = 2.dp, top = 24.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(TcBlue))
-        Spacer(Modifier.width(7.dp))
         Text(
             text, color = TcMutedNow, fontSize = 15.5.sp,
             fontWeight = FontWeight.Normal
         )
-    }
-}
-
-/** Collapsible Tools group header: same label style + count + chevron. */
-@Composable
-private fun ToolsCollapsibleLabel(text: String, count: Int, open: Boolean, onToggle: () -> Unit) {
-    val chevron by animateFloatAsState(if (open) 180f else 0f, tween(260, easing = TcEase), label = "toolsChevron")
-    Row(
-        Modifier.fillMaxWidth().clickable { onToggle() }
-            .padding(start = 2.dp, top = 20.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(TcBlue))
-        Spacer(Modifier.width(7.dp))
-        Text(text, color = TcMutedNow, fontSize = 15.5.sp, fontWeight = FontWeight.Normal)
-        Spacer(Modifier.width(7.dp))
-        Text("$count", color = TcFaintNow, fontSize = 13.sp)
-        Spacer(Modifier.weight(1f))
-        Icon(
-            Icons.Default.KeyboardArrowDown, if (open) "Collapse $text" else "Expand $text",
-            tint = TcMutedNow,
-            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = chevron }
-        )
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                trailing, color = TcFaintNow, fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 
@@ -2287,7 +2252,7 @@ private fun StorageAnalyzerPage(
             Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 kinds.forEachIndexed { index, kind ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 72.dp)
                             .pressScaleClick(pressedScale = 0.992f) { openKind(kind) }
                             .padding(vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -2326,7 +2291,7 @@ private fun StorageAnalyzerPage(
                     if (index != kinds.lastIndex) {
                         HorizontalDivider(
                             color = TcDividerNow,
-                            modifier = Modifier.padding(start = 55.dp)
+                            modifier = Modifier.padding(start = 63.dp)
                         )
                     }
                 }
@@ -2422,7 +2387,7 @@ private fun StorageAnalyzerPage(
                     if (index != largestFolders.lastIndex) {
                         HorizontalDivider(
                             color = TcDividerNow,
-                            modifier = Modifier.padding(start = 55.dp)
+                            modifier = Modifier.padding(start = 63.dp)
                         )
                     }
                 }

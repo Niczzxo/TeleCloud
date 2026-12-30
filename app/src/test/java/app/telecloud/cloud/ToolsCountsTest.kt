@@ -32,7 +32,22 @@ class ToolsCountsTest {
             listOf("Downloads", "Hidden files", "Compress", "Extract", "Apps"),
             actions
         )
-        assertTrue(s.contains("Triple(\"Files\", filesSectionRows.size, filesSectionRows)"))
+        assertTrue(s.contains("ToolCard(filesSectionRows, ::openTool)"))
+    }
+
+    @Test
+    fun toolsSectionsExpandedExactHtml() {
+        val s = toolsSource()
+        assertTrue(!s.contains("ToolsCollapsibleLabel"))
+        assertTrue(!s.contains("expandedToolsSection"))
+        val order = listOf(
+            "ToolsSectionLabel(\"Clean up\")",
+            "ToolsSectionLabel(\"Files\")",
+            "ToolsSectionLabel(\"More tools\"",
+            "ToolsSectionLabel(\"Smart tools\""
+        ).map { s.indexOf(it) }
+        assertTrue(order.all { it >= 0 } && order == order.sorted())
+        assertTrue(s.contains("AI \\u00b7 QR \\u00b7 backup"))
     }
 
     @Test
