@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
@@ -439,6 +440,28 @@ class ScreenshotRobolectricTest {
             doc = DocViewerState(Uri.fromFile(file), "Notes.txt", file.length(), false),
             onClose = {}, onTransfer = {}
         )
+    }
+
+    @Test fun z2QrSheetShowsCode() {
+        // QR bitmap itself must encode (dark modules present), and the
+        // Link + QR sheet must render the code, all in English.
+        val bmp = tcQrBitmap("https://t.me/c/1234567890/45")
+        assertTrue(bmp != null)
+        var dark = 0
+        for (y in 0 until bmp!!.height step 8) for (x in 0 until bmp.width step 8)
+            if (bmp.getPixel(x, y) != android.graphics.Color.WHITE) dark++
+        assertTrue("QR bitmap has no dark modules", dark > 100)
+        // The sheet itself lives in a dialog window the activity
+        // screenshot cannot capture; render the QR card directly.
+        render("app-qr-sheet", navIndex = 0) {
+            Column(
+                Modifier.fillMaxSize().padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(58.dp))
+                TcQrCode("https://t.me/c/1234567890/45", Modifier.size(218.dp))
+            }
+        }
     }
 
     @Test fun zAutoSyncCard() = render("app-autosync-card") {

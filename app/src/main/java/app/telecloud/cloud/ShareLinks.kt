@@ -64,6 +64,17 @@ object ShareLinkLogic {
         return (u.startsWith("https://t.me/") || u.startsWith("https://telegram.me/")) &&
             !u.contains(' ') && u.length > 14
     }
+    /** Members-only private supergroup/channel message link
+     * (https://t.me/c/<internal id>/<message id>). TDLib message ids
+     * are server id shifted left 20 bits. Null when the chat is not a
+     * supergroup/channel or the message has no server id yet. */
+    fun privateMessageLink(chatId: Long, messageId: Long): String? {
+        if (chatId >= -1_000_000_000_000L) return null
+        val internalId = -chatId - 1_000_000_000_000L
+        val serverMessageId = messageId shr 20
+        if (internalId <= 0L || serverMessageId <= 0L) return null
+        return "https://t.me/c/$internalId/$serverMessageId"
+    }
     fun teleCloudDeepLink(url: String): String =
         "telecloud://share?url=" + URLEncoder.encode(url, "UTF-8")
     fun parseDeepLink(uriText: String?): String? {
@@ -128,11 +139,18 @@ object TelegramShareLinks {
         if (chatId == 0L || messageId == 0L) { cb(null, "Open the file from its Telegram folder first."); return }
         val sent = TelegramClientHub.get(context).sendRaw(
             TdApi.GetMessageLink(chatId, messageId, 0, 0, "", false, false)) { r ->
+            // Private folders often get no public message link from
+            // TDLib; fall back to the members-only t.me/c link so the
+            // QR code always shows instead of an error with no QR.
+            val fallback = ShareLinkLogic.privateMessageLink(chatId, messageId)
             when (r) {
                 is TdApi.MessageLink -> if (ShareLinkLogic.isSafeTelegramLink(r.link)) cb(r.link, null)
+                    else if (fallback != null) cb(fallback, null)
                     else cb(null, "Telegram did not return a shareable link for this file.")
-                is TdApi.Error -> cb(null, r.message.ifBlank { "Could not create link." })
-                else -> cb(null, "Could not create link.")
+                is TdApi.Error -> if (fallback != null) cb(fallback, null)
+                    else cb(null, r.message.ifBlank { "Could not create link." })
+                else -> if (fallback != null) cb(fallback, null)
+                    else cb(null, "Could not create link.")
             }
         }
         if (!sent) cb(null, "Connect Telegram first.")
@@ -201,7 +219,13 @@ fun TcQrCode(link: String, modifier: Modifier = Modifier, darkStyle: Boolean = f
                 TeleCloudLogo(modifier = Modifier.size(36.dp))
             }
         }
-        else Icon(Icons.Default.QrCode2, "QR unavailable", tint = TcMutedNow)
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.QrCode2, "QR unavailable", tint = TcMutedNow,
+                modifier = Modifier.size(44.dp))
+            Spacer(Modifier.height(TcSpacing.sm))
+            Text("QR unavailable", color = TcMutedNow, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -333,7 +357,11 @@ fun ShareLinkSheet(
             }
         }
         if (!loading && effectiveLink == null && onCreate != null) {
-            TcBlackPill(if (loading) "Creating…" else "Create link + QR",
+            TcBlackPill(when {
+                    loading -> "Creating…"
+                    error != null -> "Try again"
+                    else -> "Create link + QR"
+                },
                 { onCreate() }, Modifier.fillMaxWidth().tcMagneticPress(), loading = loading)
         }
         if (error != null) {

@@ -1896,6 +1896,22 @@ internal fun TelegramChatFolderCard(
     var shareLink by remember { mutableStateOf<StoredShareLink?>(null) }
     var shareLoading by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
+    var shareAutoTried by remember { mutableStateOf(false) }
+    // Link + QR must show the QR right away, not only after a second
+    // button tap: create the invite link as soon as the sheet opens
+    // (once per open; revoke does not silently recreate it).
+    LaunchedEffect(shareOpen) {
+        if (shareOpen && !shareAutoTried && shareLink == null && !shareLoading) {
+            shareAutoTried = true
+            shareLoading = true; shareError = null
+            TelegramShareLinks.inviteLink(context, chat.chatId, chat.title, expiryDays) { link, err ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    shareLoading = false; shareLink = link; shareError = err
+                }
+            }
+        }
+        if (!shareOpen) shareAutoTried = false
+    }
     FolderCard(
         folder = TeleCloudFolder("chat-${chat.chatId}", chat.title, color),
         childCount = 0, modifier = modifier,

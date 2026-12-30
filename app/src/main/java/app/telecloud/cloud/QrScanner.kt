@@ -298,6 +298,14 @@ fun QrToolsSheet(visible: Boolean, onDismiss: () -> Unit) {
                 }
             }
         }
+        if (payload.isBlank() && mode != "Gallery") {
+            Spacer(Modifier.height(TcSpacing.md))
+            Text(
+                if (mode == "WiFi") "Type the WiFi name above and the QR code will show here."
+                else "Type a name or phone above and the QR code will show here.",
+                color = TcMutedNow, fontSize = 13.sp
+            )
+        }
         if (payload.isNotBlank()) {
             Spacer(Modifier.height(TcSpacing.md))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

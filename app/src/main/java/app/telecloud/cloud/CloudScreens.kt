@@ -2101,10 +2101,23 @@ private fun CloudPhotoViewer(
     val context = LocalContext.current
     val file = files[index]
     var shareLinkDialog by remember { mutableStateOf(false) }
-    var shareLink by remember { mutableStateOf<String?>(null) }
-    var shareLinkLoading by remember { mutableStateOf(false) }
-    var shareLinkError by remember { mutableStateOf<String?>(null) }
+    // Keyed by file: swiping to another file must not keep showing
+    // the previous file's link/QR.
+    var shareLink by remember(file.messageId) { mutableStateOf<String?>(null) }
+    var shareLinkLoading by remember(file.messageId) { mutableStateOf(false) }
+    var shareLinkError by remember(file.messageId) { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    fun createShareLink() {
+        if (shareLinkLoading) return
+        shareLinkLoading = true; shareLinkError = null
+        TelegramShareLinks.messageLink(context, chatId, file.messageId) { link, err ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                shareLinkLoading = false; shareLink = link; shareLinkError = err
+                if (link != null) ShareLinkStore.add(context, StoredShareLink(
+                    file.name, link, chatId, "File link", 0, System.currentTimeMillis()))
+            }
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -2175,16 +2188,7 @@ private fun CloudPhotoViewer(
             }
             ViewerAction(Icons.Default.QrCode2, "Link + QR") {
                 shareLinkDialog = true
-                if (shareLink == null && !shareLinkLoading) {
-                    shareLinkLoading = true; shareLinkError = null
-                    TelegramShareLinks.messageLink(context, chatId, file.messageId) { link, err ->
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            shareLinkLoading = false; shareLink = link; shareLinkError = err
-                            if (link != null) ShareLinkStore.add(context, StoredShareLink(
-                                file.name, link, chatId, "File link", 0, System.currentTimeMillis()))
-                        }
-                    }
-                }
+                if (shareLink == null) createShareLink()
             }
             ViewerAction(Icons.Default.Delete, "Delete") { confirmDelete = true }
         }
@@ -2195,6 +2199,7 @@ private fun CloudPhotoViewer(
             visible = true, title = file.name, link = shareLink,
             loading = shareLinkLoading, error = shareLinkError,
             note = "Telegram message link. Private folders open only for members; public chats open for anyone.",
+            onCreate = { createShareLink() },
             sourceChatId = chatId, sourceMessageId = file.messageId,
             onDismiss = { shareLinkDialog = false }
         )

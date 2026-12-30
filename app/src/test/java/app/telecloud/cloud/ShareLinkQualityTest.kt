@@ -15,6 +15,18 @@ class ShareLinkQualityTest {
         assertFalse(ShareLinkLogic.isSafeTelegramLink("https://evil.example/t.me/x"))
         assertFalse(ShareLinkLogic.isSafeTelegramLink("javascript:alert(1)"))
     }
+    @Test fun privateMessageLinkFallback() {
+        // Supergroup -1001234567890, TDLib message id = 45 shl 20.
+        assertEquals("https://t.me/c/1234567890/45",
+            ShareLinkLogic.privateMessageLink(-1001234567890L, 45L shl 20))
+        assertTrue(ShareLinkLogic.isSafeTelegramLink(
+            ShareLinkLogic.privateMessageLink(-1001234567890L, 45L shl 20)!!))
+        // Basic group / user chat / unsent message: no private link.
+        assertNull(ShareLinkLogic.privateMessageLink(-123456789L, 45L shl 20))
+        assertNull(ShareLinkLogic.privateMessageLink(123456789L, 45L shl 20))
+        assertNull(ShareLinkLogic.privateMessageLink(-1001234567890L, 0L))
+        assertNull(ShareLinkLogic.privateMessageLink(-1001234567890L, 7L))
+    }
     @Test fun deepLinkRoundTrip() {
         val url = "https://t.me/+abc123"
         assertEquals(url, ShareLinkLogic.parseDeepLink(ShareLinkLogic.teleCloudDeepLink(url)))

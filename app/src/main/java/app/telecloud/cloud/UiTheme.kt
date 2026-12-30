@@ -2253,7 +2253,11 @@ fun TcFloatingBottomNav(
             .tcGlassSurface(
                 CircleShape,
                 fillColors = listOf(Color.Transparent, Color.Transparent),
-                borderColor = navBorder
+                borderColor = navBorder,
+                // No neumorphic blurred shadow either: it spilled
+                // ~14-20dp past the nav as a blur strip over the
+                // content above it (owner screenshot 2026-12-30).
+                shadowScale = 0f
             )
     ) {
         // No backdrop blur under/inside the bottom nav (Rafsan
