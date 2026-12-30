@@ -28,8 +28,8 @@ android {
         applicationId = "app.telecloud.cloud"
         minSdk = 26
         targetSdk = 34
-        versionCode = 34
-        versionName = "0.6.8"
+        versionCode = 35
+        versionName = "0.6.9"
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TELEGRAM_API_ID", "\"${providers.environmentVariable("TELEGRAM_API_ID").orElse("0").get()}\"")
@@ -61,6 +61,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true } }
+    testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
@@ -84,6 +85,10 @@ dependencies {
     implementation("net.lingala.zip4j:zip4j:2.11.5")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    // Emulator alternative: Robolectric native-graphics screenshot tests
+    // render real Compose screens on the JVM (no KVM / arm64 device needed)
+    // and save PNGs under app/build/screenshots for HTML comparison.
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
 
 
@@ -119,3 +124,12 @@ val decodeManropeFonts by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(decodeManropeFonts) }
+
+// Local proxy blocks Robolectric's runtime download; when a pre-fetched
+// android-all dir is provided, run screenshot tests offline from it.
+tasks.withType<Test>().configureEach {
+    providers.environmentVariable("ROBOLECTRIC_DEPENDENCY_DIR").orNull?.let { dir ->
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", dir)
+    }
+}

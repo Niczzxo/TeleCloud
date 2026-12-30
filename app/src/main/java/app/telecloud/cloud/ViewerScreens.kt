@@ -707,10 +707,10 @@ private fun ViewerBottomAction(
     onClick: () -> Unit
 ) {
     Column(
-        modifier.height(64.dp)
+        modifier.height(70.dp)
             .clip(RoundedCornerShape(18.dp))
             .pressScaleClick(pressedScale = 0.97f, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(28.dp))

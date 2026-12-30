@@ -978,7 +978,7 @@ fun ToolsScreen(
         ToolRow("High speed", "Performance measure", Icons.Default.Speed, "High speed"),
         ToolRow("Apps", "Installed apps, info and APK sharing", Icons.Default.PhoneAndroid, "Apps"),
         ToolRow("Widget shortcut", "TeleCloud on your home screen", Icons.Default.Widgets, "Widget shortcut"),
-        ToolRow("More ideas", "13 small on-device tools", Icons.Default.Lightbulb, "More ideas"),
+        ToolRow("More ideas", "14 small on-device tools", Icons.Default.Lightbulb, "More ideas"),
         ToolRow("File save · Split · Merge", "Save copy, split big files, merge parts", Icons.Default.CallSplit, "File save · Split · Merge"),
         ToolRow("Future lab", "25 futuristic ideas, honest status", Icons.Default.RocketLaunch, "Future lab")
     )
@@ -996,7 +996,9 @@ fun ToolsScreen(
             "Offline folder", "Space cleaner", "Offline saved",
             "Image text search", "Document search", "Document scanner",
             "One-tap organise", "Batch rename", "Tags + favourites",
-            "Transfer queue", "Storage chart", "Archive old files"
+            "Transfer queue", "Storage chart", "Archive old files",
+            "NID / passport", "Receipt expense", "Folder size + recent",
+            "File save · Split · Merge"
         ),
         "Share & transfer" to listOf(
             "Nearby Share", "QR share", "WiFi transfer", "Password ZIP",
@@ -1004,14 +1006,15 @@ fun ToolsScreen(
         ),
         "Media tools" to listOf(
             "Preview formats", "Photo edit", "Video trim",
-            "Audio playlist", "PDF bookmark"
+            "Audio playlist", "PDF bookmark", "Auto subtitle",
+            "Background change", "Smaller video copy", "Resume position"
         ),
         "Backup & safety" to listOf(
             "Backup health", "Smart backup", "Version history",
             "Note + reminder", "Folder comments", "Phone migration",
             "Phone restore", "Weekly report", "Backup guard",
             "Fingerprint lock", "Dark schedule", "Fingerprint app lock",
-            "File history"
+            "File history", "High speed"
         )
     ).map { (label, actions) ->
         label to actions.mapNotNull { action ->
@@ -1308,9 +1311,15 @@ fun ToolsScreen(
                     ToolRow("Future lab", "Honest status, nothing faked \u00b7 25 features",
                         Icons.Default.RocketLaunch, "Future lab")
                 )
+                // HTML Tools Files card is exactly 5 rows; the other
+                // feature rows live in the Smart tools groups below,
+                // so the header count matches the UI file (not 60).
+                val filesSectionRows = listOf(
+                    "Downloads", "Hidden files", "Compress", "Extract", "Apps"
+                ).mapNotNull { a -> fileRows.firstOrNull { it.action == a } }
                 listOf(
                     Triple("Clean up", cleanUpRows.size, cleanUpRows),
-                    Triple("Files", fileRows.size, fileRows),
+                    Triple("Files", filesSectionRows.size, filesSectionRows),
                     Triple("More tools", moreToolRows.size, moreToolRows),
                     Triple("Smart tools", smartGroupRows.size, smartGroupRows)
                 ).forEach { (label, count, rows) ->

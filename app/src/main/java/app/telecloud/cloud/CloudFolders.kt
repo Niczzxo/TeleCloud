@@ -1250,7 +1250,8 @@ fun CloudFoldersScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     "End-to-end encrypted · PIN protected",
-                                    color = TcMutedNow, fontSize = 12.sp
+                                    color = TcMutedNow, fontSize = 11.sp,
+                                    maxLines = 1, softWrap = false
                                 )
                             }
                         }

@@ -263,7 +263,7 @@ fun CloudOverviewScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StructureTile("Your groups/channels", "${linkedChats.size}", Modifier.weight(1f), onOpenPeople)
+                    StructureTile("Linked chats", "${linkedChats.size}", Modifier.weight(1f), onOpenPeople)
                     StructureTile(
                         "In Saved Messages",
                         savedTotal?.toString()

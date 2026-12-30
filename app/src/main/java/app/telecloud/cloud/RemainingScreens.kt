@@ -129,7 +129,7 @@ fun DocViewerScreen(doc: DocViewerState, onClose: () -> Unit, onTransfer: () -> 
             IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(26.dp)) }
             Column(Modifier.weight(1f)) {
                 Text(doc.name, color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${content?.label ?: doc.name.substringAfterLast('.', "Document").uppercase()} · $total ${if (content?.label == "CSV" || content?.label == "TSV") "sheets" else "pages"}${if (doc.size > 0) " · " + tcFormatSize(doc.size) else ""}",
+                Text("${content?.label ?: doc.name.substringAfterLast('.', "Document").uppercase()} · $total ${if (content?.label == "CSV" || content?.label == "TSV") "sheets" else if (total == 1) "page" else "pages"}${if (doc.size > 0) " · " + tcFormatSize(doc.size) else ""}",
                     color = Color(0xFFB9C0CB), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { share() }, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Share, "Share document", tint = Color.White, modifier = Modifier.size(26.dp)) }

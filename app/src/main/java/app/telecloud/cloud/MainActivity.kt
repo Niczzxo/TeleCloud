@@ -209,7 +209,7 @@ private data class NavOrigin(
 /** Files screen state hoisted to the app root so leaving and returning
  *  (tab switch, viewer, folder opened from Search) keeps sort, view,
  *  folder search and selection exactly as left. */
-private class FilesUiState {
+internal class FilesUiState {
     var gridView by mutableStateOf(false)
     var sortMode by mutableStateOf(SortMode.Name)
     var sortAscending by mutableStateOf(true)
@@ -220,7 +220,7 @@ private class FilesUiState {
 
 /** Search query/chip hoisted so opening a result and pressing Back
  *  returns to the same query and results, per the UI file. */
-private class SearchUiState {
+internal class SearchUiState {
     var query by mutableStateOf("")
     var chip by mutableStateOf("All")
 }
@@ -2630,7 +2630,7 @@ private fun UploadPickSheet(
 
 // ---------------- Files browser ----------------
 
-private enum class SortMode { Name, Date, Size, Type }
+internal enum class SortMode { Name, Date, Size, Type }
 
 /** Internal Storage root as a [DocumentFile] over java.io.File, so
  *  the whole Files stack (list/grid/sort/search/actions/upload) keeps
@@ -2642,14 +2642,19 @@ private fun internalStorageRoot(): DocumentFile =
  *  access on Android 11+, legacy read permission below that. Without
  *  it Android hides most entries, so Files must say so honestly. */
 private fun hasFullStorageAccess(context: Context): Boolean =
-    if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+    // runCatching: isExternalStorageManager can throw on some
+    // environments (found by Robolectric screenshot test); treat
+    // any failure as no full access instead of crashing Files.
+    if (Build.VERSION.SDK_INT >= 30) {
+        runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+    }
     else ContextCompat.checkSelfPermission(
         context, Manifest.permission.READ_EXTERNAL_STORAGE
     ) == PackageManager.PERMISSION_GRANTED
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun LocalFilesScreen(
+internal fun LocalFilesScreen(
     uiState: FilesUiState,
     listState: LazyListState,
     gridState: LazyGridState,
@@ -3312,7 +3317,7 @@ private fun SearchThumb(name: String?, isDirectory: Boolean) {
 }
 
 @Composable
-private fun SearchFilesScreen(
+internal fun SearchFilesScreen(
     uiState: SearchUiState,
     listState: LazyListState,
     scrollTopSignal: Int,
@@ -3887,7 +3892,7 @@ private val Countries: List<Country> by lazy {
 }
 
 @Composable
-private fun ConnectTelegramScreen(
+internal fun ConnectTelegramScreen(
     phoneEntryState: androidx.compose.runtime.MutableState<Boolean>,
     logoBitmap: ImageBitmap?,
     scrollState: ScrollState,
@@ -4088,11 +4093,24 @@ private fun ConnectTelegramScreen(
                 ) {
                     Box(
                         Modifier.size(68.dp).clip(RoundedCornerShape(21.dp))
-                            .background(if (isSystemInDarkTheme()) Color(0xFF24344A) else Color(0xFFEEF1F5)),
+                            // HTML rendered cascade: .phone:not(.darkmode)
+                            // .connect .cloudtile blue gradient wins over
+                            // .tile-code light tile (higher specificity).
+                            .background(
+                                if (isSystemInDarkTheme()) {
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF344256), Color(0xFF182130))
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF4A86E8), Color(0xFF2F6FE0))
+                                    )
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.ChatBubble, null, tint = TcInkNow,
+                            Icons.Default.ChatBubble, null, tint = Color.White,
                             modifier = Modifier.size(38.dp)
                         )
                     }
@@ -4181,7 +4199,11 @@ private fun ConnectTelegramScreen(
                                     TcToaster.show("No code found on the clipboard.")
                                 }
                             },
-                            enabled = !checking && !otpVerified
+                            enabled = !checking && !otpVerified,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = TcInkNow,
+                                disabledContentColor = TcMutedNow
+                            )
                         ) {
                             Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
@@ -4193,7 +4215,11 @@ private fun ConnectTelegramScreen(
                                 resendLeft = 30
                                 if (backToCode) onRestartLogin() else onStartLogin()
                             },
-                            enabled = resendLeft == 0 && !checking && !otpVerified
+                            enabled = resendLeft == 0 && !checking && !otpVerified,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = TcInkNow,
+                                disabledContentColor = TcMutedNow
+                            )
                         ) {
                             Text(
                                 if (resendLeft > 0) {
@@ -4241,7 +4267,14 @@ private fun ConnectTelegramScreen(
                 ) {
                     Box(
                         Modifier.size(68.dp).clip(RoundedCornerShape(21.dp))
-                            .background(if (dark) Color.White else TcInkNow),
+                            // Same HTML blue cloudtile cascade as code.
+                            .background(
+                                if (dark) Brush.linearGradient(
+                                    listOf(Color.White, Color.White)
+                                ) else Brush.linearGradient(
+                                    listOf(Color(0xFF4A86E8), Color(0xFF2F6FE0))
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -4886,7 +4919,7 @@ private data class CloudDetailTarget(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SavedMessagesScreen(
+internal fun SavedMessagesScreen(
     savedOpenSignal: Int = 0,
     pendingFolder: TeleCloudFolder? = null,
     onPendingFolderConsumed: () -> Unit = {},

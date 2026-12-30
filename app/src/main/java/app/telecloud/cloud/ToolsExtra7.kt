@@ -61,7 +61,7 @@ fun MoreIdeasSheet(visible: Boolean, onDismiss: () -> Unit) {
     var result by remember { mutableStateOf("Tap a tool, then run it. Everything works on this phone.") }
     TcBottomSheet(visible = visible, onDismiss = onDismiss) {
         Text("More ideas", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TcInkNow)
-        Text("13 small tools, all working on-device", color = TcMutedNow, fontSize = 13.sp)
+        Text("14 small tools, all working on-device", color = TcMutedNow, fontSize = 13.sp)
         Spacer(Modifier.height(TcSpacing.md))
         ToolsExtra7Logic.ideas.forEach { name ->
             Row(Modifier.fillMaxWidth().clickable {
@@ -82,6 +82,26 @@ fun MoreIdeasSheet(visible: Boolean, onDismiss: () -> Unit) {
             }
             HorizontalDivider(color = TcDividerNow)
         }
+        Row(Modifier.fillMaxWidth().clickable {
+            selected = if (selected == "Widget shortcut") null else "Widget shortcut"
+        }.padding(vertical = 10.dp)) {
+            Text("Widget shortcut", Modifier.weight(1f), color = TcInkNow, fontWeight = FontWeight.SemiBold)
+            Text(if (selected == "Widget shortcut") "−" else "+", color = TcBlue, fontWeight = FontWeight.Bold)
+        }
+        if (selected == "Widget shortcut") {
+            TcBlackPill("Add widget to home screen", {
+                val manager = AppWidgetManager.getInstance(context)
+                val provider = ComponentName(context, TeleCloudWidgetProvider::class.java)
+                result = if (Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
+                    manager.requestPinAppWidget(provider, null, null)) {
+                    "Confirm on the home screen popup to place the widget."
+                } else {
+                    "Long-press your home screen, tap Widgets, then choose TeleCloud."
+                }
+            }, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(TcSpacing.sm))
+        }
+        HorizontalDivider(color = TcDividerNow)
         Spacer(Modifier.height(TcSpacing.md))
         Text(result, color = TcMutedNow, fontSize = 13.5.sp)
         Spacer(Modifier.height(TcSpacing.md))
