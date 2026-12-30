@@ -877,7 +877,13 @@ object TeleCloudAdoption {
         isForum: Boolean,
         isBasicGroup: Boolean
     ): RoomVerdict = when {
-        !exactTitle || !hasMarker || !creatorIsSelf ->
+        // One group per account: an exact-title group/basic group the
+        // signed-in account created is the same TeleCloud room even
+        // when an interrupted/flooded setup never wrote the marker.
+        // Reuse it (marker is rewritten on verify) instead of creating
+        // a duplicate and backing up into a second group. Channels
+        // still need the marker before migration/deletion.
+        !exactTitle || !creatorIsSelf || (!hasMarker && isChannel) ->
             RoomVerdict.LEAVE_ALONE
         isChannel -> RoomVerdict.MIGRATE_CHANNEL
         isBasicGroup || !isForum -> RoomVerdict.RESUME_AND_UPGRADE
@@ -3423,6 +3429,7 @@ class TelegramStorage(
     private fun proveTeleCloudChat(
         chat: TdApi.Chat,
         title: String,
+        allowMarkerlessGroupMatch: Boolean = false,
         callback: (proven: Boolean?, error: String?) -> Unit
     ) {
         val type = chat.type as? TdApi.ChatTypeSupergroup
@@ -3482,9 +3489,13 @@ class TelegramStorage(
                             // word TeleCloud. Forum/channel shape
                             // is judged by the caller through
                             // TeleCloudAdoption.roomVerdict.
+                            val markerlessGroupMatch =
+                                allowMarkerlessGroupMatch &&
+                                    type?.isChannel != true
                             callback(
                                 TeleCloudAdoption
-                                    .hasDescriptionMarker(description),
+                                    .hasDescriptionMarker(description) ||
+                                    markerlessGroupMatch,
                                 null
                             )
                         }
@@ -3899,7 +3910,7 @@ class TelegramStorage(
                                         }
                                         scanNext()
                                     }
-                                    else -> proveTeleCloudChat(chat, title) { proven, proofError ->
+                                    else -> proveTeleCloudChat(chat, title, allowMarkerlessGroupMatch = true) { proven, proofError ->
                                         when {
                                             proven == null -> {
                                                 if (candidateChats.isNotEmpty()) {

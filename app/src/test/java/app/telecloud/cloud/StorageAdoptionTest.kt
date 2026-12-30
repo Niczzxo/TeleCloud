@@ -40,9 +40,19 @@ class StorageAdoptionTest {
             TeleCloudAdoption.RoomVerdict.LEAVE_ALONE,
             verdict(exactTitle = false)
         )
+        // Markerless exact-title group created by this account:
+        // reuse the one group, never create a duplicate.
+        assertEquals(
+            TeleCloudAdoption.RoomVerdict.ADOPT_FORUM_GROUP,
+            verdict(marker = false)
+        )
+        assertEquals(
+            TeleCloudAdoption.RoomVerdict.RESUME_AND_UPGRADE,
+            verdict(marker = false, basic = true, forum = false)
+        )
         assertEquals(
             TeleCloudAdoption.RoomVerdict.LEAVE_ALONE,
-            verdict(marker = false)
+            verdict(marker = false, channel = true)
         )
         assertEquals(
             TeleCloudAdoption.RoomVerdict.LEAVE_ALONE,

@@ -4130,7 +4130,7 @@ internal fun ConnectTelegramScreen(
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                     TwofoldOtpField(
-                        code = if (otpVerified) submittedCode.ifBlank { loginCode } else loginCode,
+                        code = if (otpVerified) submittedCode.ifBlank { loginCode } else failedCode ?: loginCode,
                         onCodeChange = {
                             if (failedCode != null) failedCode = null
                             onLoginCodeChange(it)
@@ -4598,11 +4598,10 @@ private fun CountryPickerDialog(
     }
 }
 
-/** Twofold OTP: two capsule halves around one dash. A half fills with
- *  ink and tips on the dash when it completes; the sixth digit joins
- *  the halves into one bar that winds up while checking; success folds
- *  the bar into a green tick with a ring; failure opens the seam with
- *  a red mark. One real text field sits over the drawing. */
+/** Twofold OTP translated 1:1 from the HTML otp* JS state machine:
+ * digit drop-in/lift-out, half ink bloom + tip, checking join/band/
+ * notch wind-up, success fold/pour/green tick/ring, failure seam/bang.
+ * Timings/easings/geometry are the HTML values (316x120 viewBox). */
 @Composable
 private fun TwofoldOtpField(
     code: String,
@@ -4626,230 +4625,499 @@ private fun TwofoldOtpField(
         try { focusRequester.requestFocus() } catch (_: Exception) { }
     }
 
-    val leftCount = code.length.coerceAtMost(3)
-    val rightCount = (code.length - 3).coerceIn(0, 3)
-    val leftInk by animateFloatAsState(
-        if (leftCount >= 3) 1f else 0f,
-        tween(if (animationsEnabled) 220 else 0, easing = OtpEaseInOut), label = "otpLeftInk"
-    )
-    val rightInk by animateFloatAsState(
-        if (rightCount >= 3) 1f else 0f,
-        tween(if (animationsEnabled) 220 else 0, easing = OtpEaseInOut), label = "otpRightInk"
-    )
-    val join by animateFloatAsState(
-        if (checking || verified) 1f else 0f,
-        tween(if (animationsEnabled) 280 else 0, easing = OtpEaseInOut), label = "otpJoin"
-    )
-    val leftTip = remember { Animatable(0f) }
-    val rightTip = remember { Animatable(0f) }
-    LaunchedEffect(leftCount >= 3) {
-        if (leftCount >= 3 && animationsEnabled) {
-            // HTML otpTip: angle 4.5 in .16s easeOut, settle .62s back(2.4).
-            leftTip.animateTo(4.5f, tween(160, easing = OtpEaseOut))
-            leftTip.animateTo(0f, tween(620, easing = otpBack(2.4f)))
-        }
-    }
-    LaunchedEffect(rightCount >= 3) {
-        if (rightCount >= 3 && animationsEnabled && !checking) {
-            rightTip.animateTo(4.5f, tween(160, easing = OtpEaseOut))
-            rightTip.animateTo(0f, tween(620, easing = otpBack(2.4f)))
-        }
-    }
-    val wind = remember { Animatable(0f) }
-    LaunchedEffect(checking) {
-        if (checking && animationsEnabled) {
-            var notch = 0
-            while (true) {
-                notch = (notch % 3) + 1
-                // HTML checking wind: notch every .34s, angle
-                // -min(3,n) in .14s back(2.2).
-                wind.animateTo(-notch.toFloat(), tween(140, easing = otpBack(2.2f)))
-                delay(60)
-                wind.animateTo(0f, tween(140, easing = OtpEaseOut))
+    val slotX = listOf(24f, 72f, 120f, 196f, 244f, 292f)
+    val dist = listOf(134f, 86f, 38f, 38f, 86f, 134f)
+    // Per-digit HTML state: drop/scale/alpha/dot.
+    val digitDrop = remember { List(6) { Animatable(0f) } }
+    val digitScale = remember { List(6) { Animatable(1f) } }
+    val digitAlpha = remember { List(6) { Animatable(if (it < code.length) 1f else 0f) } }
+    val digitDot = remember { List(6) { Animatable(if (it < code.length) 0f else 1f) } }
+    var previousCode by remember { mutableStateOf(code) }
+    LaunchedEffect(code) {
+        val prev = previousCode
+        if (code != prev && animationsEnabled && !verified) {
+            var k = 0
+            while (k < prev.length && k < code.length && prev[k] == code[k]) k++
+            for (i in prev.length - 1 downTo k) {
+                launch {
+                    digitDrop[i].snapTo(0f)
+                    launch { digitDrop[i].animateTo(8f, tween(140, easing = OtpEaseIn)) }
+                    launch { digitAlpha[i].animateTo(0f, tween(140, easing = OtpEaseIn)) }
+                    delay(40)
+                    digitDot[i].animateTo(1f, tween(120))
+                }
             }
-        } else wind.snapTo(0f)
+            val cascade = code.length - k > 1
+            for (i in k until code.length) {
+                val delayMs = if (cascade) (i - k) * 60L else 0L
+                launch {
+                    delay(delayMs)
+                    digitDrop[i].snapTo(-16f); digitScale[i].snapTo(1.12f)
+                    digitAlpha[i].snapTo(0f)
+                    launch { digitDrop[i].animateTo(0f, tween(300, easing = otpBack(1.5f))) }
+                    launch { digitScale[i].animateTo(1f, tween(300, easing = otpBack(1.5f))) }
+                    launch { digitAlpha[i].animateTo(1f, tween(70)) }
+                    digitDot[i].animateTo(0f, tween(120, easing = OtpEaseIn))
+                }
+            }
+        } else if (!animationsEnabled) {
+            for (i in 0 until 6) {
+                digitAlpha[i].snapTo(if (i < code.length) 1f else 0f)
+                digitDot[i].snapTo(if (i < code.length) 0f else 1f)
+                digitDrop[i].snapTo(0f); digitScale[i].snapTo(1f)
+            }
+        }
+        previousCode = code
     }
+
+    // Half state: ink progress, bloom width, well, tip angle, digit shift.
+    val halfInk = remember {
+        listOf(
+            Animatable(if (code.length >= 3) 1f else 0f),
+            Animatable(if (code.length >= 6) 1f else 0f)
+        )
+    }
+    val halfBloom = remember { listOf(Animatable(1f), Animatable(1f)) }
+    val halfWell = remember {
+        listOf(
+            Animatable(if (code.length >= 3) 0f else 1f),
+            Animatable(if (code.length >= 6) 0f else 1f)
+        )
+    }
+    val halfTip = remember { listOf(Animatable(0f), Animatable(0f)) }
+    val digitShift = remember { List(6) { Animatable(0f) } }
+    val lift = remember { Animatable(if (code.length >= 3) 1f else 0f) }
+    var previousHalves by remember {
+        mutableStateOf(listOf(code.length >= 3, code.length >= 6))
+    }
+    LaunchedEffect(code.length, checking, verified, failed) {
+        val halves = listOf(code.length >= 3, code.length >= 6)
+        if (!checking && !verified && !failed) {
+            for (s in 0..1) {
+                if (halves[s] && !previousHalves[s]) {
+                    if (animationsEnabled) {
+                        launch {
+                            halfBloom[s].snapTo(0f)
+                            launch { halfBloom[s].animateTo(1f, tween(100)) }
+                            launch { halfInk[s].animateTo(1f, tween(220, easing = OtpEaseInOut)) }
+                            launch { lift.animateTo(1f, tween(220)) }
+                            delay(220)
+                            launch { halfWell[s].animateTo(0f, tween(100)) }
+                            // otpTip: 4.5deg/160ms, settle 620ms back(2.4),
+                            // digits shift -3 and back with the arm.
+                            for (j in s * 3 until s * 3 + 3) launch {
+                                digitShift[j].animateTo(-3f, tween(160))
+                                digitShift[j].animateTo(0f, tween(620, easing = otpBack(2.4f)))
+                            }
+                            halfTip[s].animateTo(4.5f, tween(160))
+                            halfTip[s].animateTo(0f, tween(620, easing = otpBack(2.4f)))
+                        }
+                    } else {
+                        halfInk[s].snapTo(1f); halfWell[s].snapTo(0f); lift.snapTo(1f)
+                    }
+                } else if (!halves[s] && previousHalves[s]) {
+                    if (animationsEnabled) {
+                        launch { halfWell[s].animateTo(1f, tween(80)) }
+                        launch { halfInk[s].animateTo(0f, tween(160)) }
+                        launch { halfTip[s].animateTo(0f, tween(160)) }
+                        for (j in s * 3 until s * 3 + 3) launch {
+                            digitShift[j].animateTo(0f, tween(160))
+                        }
+                        if (!halves[1 - s]) launch { lift.animateTo(0f, tween(160)) }
+                    } else {
+                        halfInk[s].snapTo(0f); halfWell[s].snapTo(1f)
+                    }
+                }
+            }
+        }
+        previousHalves = halves
+    }
+
+    val join = remember { Animatable(0f) }
+    val dash = remember { Animatable(1f) }
+    val dashInk = remember { Animatable(if (code.length >= 3) 1f else 0.3f) }
+    val hingeDot = remember { Animatable(0f) }
+    val band = remember { listOf(Animatable(0f), Animatable(0f)) }
+    val bandAlpha = remember { listOf(Animatable(0f), Animatable(0f)) }
+    val notchAngle = remember { Animatable(0f) }
+    LaunchedEffect(checking) {
+        if (checking) {
+            if (animationsEnabled) {
+                launch { join.animateTo(1f, tween(280, easing = OtpEaseInOut)) }
+                launch { dash.animateTo(0f, tween(140, easing = OtpEaseIn)) }
+                launch {
+                    delay(180)
+                    hingeDot.animateTo(3.2f, tween(260, easing = otpBack(2.6f)))
+                }
+                delay(280)
+                var notch = 0
+                while (true) {
+                    notch++
+                    // otpNotch: band sweep 220ms linear, alpha in/out,
+                    // angle -min(3,n) at +210ms/140ms back(2.2), dot pulse.
+                    for (s in 0..1) launch {
+                        band[s].snapTo(0f); bandAlpha[s].snapTo(0f)
+                        launch { band[s].animateTo(1f, tween(220, easing = LinearEasing)) }
+                        launch {
+                            bandAlpha[s].animateTo(1f, tween(80))
+                            delay(100)
+                            bandAlpha[s].animateTo(0f, tween(70, easing = OtpEaseIn))
+                        }
+                    }
+                    launch {
+                        delay(210)
+                        notchAngle.animateTo(
+                            -minOf(3, notch).toFloat(), tween(140, easing = otpBack(2.2f))
+                        )
+                    }
+                    launch {
+                        delay(210)
+                        lift.animateTo(1f - 0.1f * minOf(3, notch), tween(140))
+                    }
+                    launch {
+                        delay(210)
+                        hingeDot.animateTo(4.4f, tween(60))
+                        hingeDot.animateTo(3.2f, tween(160, easing = OtpEaseInOut))
+                    }
+                    delay(340)
+                }
+            } else {
+                join.snapTo(1f); dash.snapTo(0f); hingeDot.snapTo(3.2f)
+            }
+        } else if (!verified && !failed) {
+            join.snapTo(0f); dash.snapTo(1f); hingeDot.snapTo(0f)
+            notchAngle.snapTo(0f)
+            band.forEach { it.snapTo(0f) }; bandAlpha.forEach { it.snapTo(0f) }
+        }
+    }
+
     val fold = remember { Animatable(0f) }
-    val ring = remember { Animatable(0f) }
+    val pour = remember { Animatable(0f) }
+    val green = remember { listOf(Animatable(0f), Animatable(0f)) }
+    val ring = remember { Animatable(52f) }
+    val ringAlpha = remember { Animatable(0f) }
     LaunchedEffect(verified) {
         if (verified) {
+            join.snapTo(1f); dash.snapTo(0f)
             if (animationsEnabled) {
-                // HTML success: fold .98s back(1.12) delay .04;
-                // ring .9s easeOut starting at seat+.5s, parallel.
+                launch { hingeDot.animateTo(4.5f, tween(220, easing = otpBack(2.4f))) }
                 launch {
-                    delay(540)
-                    ring.animateTo(1f, tween(900, easing = OtpEaseOut))
+                    delay(40)
+                    fold.animateTo(1f, tween(980, easing = otpBack(1.12f)))
                 }
-                delay(40)
-                fold.animateTo(1f, tween(980, easing = otpBack(1.12f)))
+                launch {
+                    delay(300)
+                    pour.animateTo(0.95f, tween(950, easing = LinearEasing))
+                }
+                // seat=820ms: green arms, lift, ring at seat+500ms.
+                launch {
+                    delay(840)
+                    green[0].animateTo(54f, tween(270, easing = OtpEaseInOut))
+                }
+                launch {
+                    delay(840)
+                    green[1].animateTo(112f, tween(560, easing = OtpEaseInOut))
+                }
+                launch {
+                    delay(820)
+                    lift.animateTo(1f, tween(450))
+                }
+                launch {
+                    delay(1320)
+                    ring.animateTo(124f, tween(900, easing = OtpEaseOut))
+                }
+                launch {
+                    delay(1320)
+                    ringAlpha.snapTo(0.5f)
+                    ringAlpha.animateTo(0f, tween(900, easing = OtpEaseOut))
+                }
             } else {
-                fold.snapTo(1f)
-                ring.snapTo(1f)
+                fold.snapTo(1f); pour.snapTo(0.95f)
+                green[0].snapTo(54f); green[1].snapTo(112f); hingeDot.snapTo(6f)
             }
         } else {
-            fold.snapTo(0f)
-            ring.snapTo(0f)
+            fold.snapTo(0f); pour.snapTo(0f)
+            green.forEach { it.snapTo(0f) }
+            ring.snapTo(52f); ringAlpha.snapTo(0f)
         }
     }
-    val failProgress = remember { Animatable(0f) }
-    val shake = remember { Animatable(0f) }
+
+    val apart = remember { Animatable(0f) }
+    val bang = remember { Animatable(0f) }
+    val failInkShrink = remember { Animatable(0f) }
     LaunchedEffect(failed) {
-        if (failed && animationsEnabled) {
-            // HTML fail: apart .55s back(1.3); shake otp-shake
-            // .36s var(--ease), keyframes 18/38/58/78%.
-            launch {
-                delay(40)
-                failProgress.animateTo(1f, tween(550, easing = otpBack(1.3f)))
+        if (failed) {
+            if (animationsEnabled) {
+                launch {
+                    delay(40)
+                    apart.animateTo(10f, tween(550, easing = otpBack(1.3f)))
+                    delay(790)
+                    apart.animateTo(0f, tween(550, easing = otpBack(1.3f)))
+                }
+                launch {
+                    delay(40)
+                    halfWell.forEach { launch { it.animateTo(1f, tween(100)) } }
+                    delay(200)
+                    failInkShrink.animateTo(1f, tween(340, easing = OtpEaseInOut))
+                }
+                launch {
+                    delay(100)
+                    bang.animateTo(1f, tween(320, easing = otpBack(1.8f)))
+                    delay(940)
+                    bang.animateTo(0f, tween(220, easing = OtpEaseIn))
+                }
+                launch {
+                    delay(100)
+                    hingeDot.animateTo(2.4f, tween(200))
+                    delay(1160)
+                    hingeDot.animateTo(0f, tween(220, easing = OtpEaseIn))
+                }
+                launch {
+                    delay(80)
+                    lift.animateTo(0f, tween(400))
+                }
+                for (n in 0 until 6) {
+                    val i = 5 - n
+                    launch {
+                        delay(1000L + n * 45L)
+                        launch { digitDrop[i].animateTo(10f, tween(180, easing = OtpEaseIn)) }
+                        launch { digitAlpha[i].animateTo(0f, tween(180, easing = OtpEaseIn)) }
+                        delay(80)
+                        digitDot[i].animateTo(1f, tween(140))
+                    }
+                }
+                launch {
+                    delay(1500)
+                    dash.animateTo(1f, tween(200))
+                    dashInk.animateTo(0.3f, tween(300, easing = OtpEaseInOut))
+                }
+            } else {
+                apart.snapTo(0f); bang.snapTo(0f); dash.snapTo(1f)
+                halfWell.forEach { it.snapTo(1f) }
+                digitAlpha.forEach { it.snapTo(0f) }
+                digitDot.forEach { it.snapTo(1f) }
             }
-            shake.animateTo(-9f, tween(65, easing = TcEase))
-            shake.animateTo(8f, tween(72, easing = TcEase))
-            shake.animateTo(-5f, tween(72, easing = TcEase))
-            shake.animateTo(4f, tween(72, easing = TcEase))
-            shake.animateTo(0f, tween(79, easing = TcEase))
         } else {
-            failProgress.snapTo(if (failed) 1f else 0f)
-            shake.snapTo(0f)
+            apart.snapTo(0f); bang.snapTo(0f); failInkShrink.snapTo(0f)
         }
     }
+
     val caretAlpha = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
         if (animationsEnabled) {
             while (true) {
-                // HTML otp-caret 1.05s ease-in-out infinite.
                 caretAlpha.animateTo(0.15f, tween(525, easing = TcEaseInOut))
                 caretAlpha.animateTo(1f, tween(525, easing = TcEaseInOut))
             }
         }
     }
+    val chipX by animateFloatAsState(
+        slotX[minOf(code.length, 5)],
+        tween(if (animationsEnabled) 280 else 0, easing = TcSpringEase),
+        label = "otpChipX"
+    )
+    val chipScale by animateFloatAsState(
+        if (code.length < 6 && !checking && !verified && !failed) 1f else 0.55f,
+        tween(if (animationsEnabled) 280 else 0, easing = TcSpringEase),
+        label = "otpChipScale"
+    )
     val textMeasurer = rememberTextMeasurer()
-    val slotX = listOf(24f, 72f, 120f, 196f, 244f, 292f)
 
-    Box(
-        Modifier.widthIn(max = 348.dp).fillMaxWidth().height(120.dp)
-            .offset { IntOffset(shake.value.roundToInt(), 0) }
-    ) {
+    Box(Modifier.widthIn(max = 348.dp).fillMaxWidth().height(120.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             val sx = size.width / 316f
             val sy = size.height / 120f
             val k = minOf(sx, sy)
             fun x(v: Float) = v * sx
             fun y(v: Float) = v * sy
-            val hinge = Offset(x(158f), y(60f))
-            val apart = 12f * failProgress.value
-            val barAlpha = 1f - fold.value
+            // Success vertex (HTML OTP_VERTEX).
+            val vertexX = 158f - (112f * cos(52f * PI.toFloat() / 180f) -
+                54f * cos(45f * PI.toFloat() / 180f)) / 2f
+            val vertexY = 60f + 112f * sin(52f * PI.toFloat() / 180f) / 2f
+            val hingeX = 158f + (vertexX - 158f) * fold.value
+            val hingeY = 60f + (vertexY - 60f) * fold.value
+            val hinge = Offset(x(hingeX), y(hingeY))
 
-            // Wells
-            drawLine(wellRing, Offset(x(28f - apart), y(60f)), Offset(x(116f - apart), y(60f)), 57.5f * k, StrokeCap.Round)
-            drawLine(wellRing, Offset(x(200f + apart), y(60f)), Offset(x(288f + apart), y(60f)), 57.5f * k, StrokeCap.Round)
-            drawLine(well, Offset(x(28f - apart), y(60f)), Offset(x(116f - apart), y(60f)), 56f * k, StrokeCap.Round)
-            drawLine(well, Offset(x(200f + apart), y(60f)), Offset(x(288f + apart), y(60f)), 56f * k, StrokeCap.Round)
-
-            // Ink halves, tipping on the dash hinge
-            if (barAlpha > 0f) {
-                rotate(leftTip.value + wind.value, hinge) {
-                    if (leftInk > 0f) {
-                        val inner = 116f + 42f * join - apart
-                        val outer = 116f - 88f * leftInk - apart
+            for (s in 0..1) {
+                val sign = if (s == 0) -1f else 1f
+                val baseAngle = halfTip[s].value + notchAngle.value
+                val tickAngle = if (s == 0) 45f else 52f
+                val angle = baseAngle + (tickAngle - baseAngle) * fold.value
+                val rad = angle * PI.toFloat() / 180f
+                val ux = sign * cos(rad)
+                val uy = -sin(rad)
+                fun point(d: Float) = Offset(
+                    x(hingeX + ux * (d + apart.value)),
+                    y(hingeY + uy * (d + apart.value))
+                )
+                // Wells (HTML w0/w1 with apart).
+                val w0 = 158f + sign * (42f + apart.value)
+                val w1 = 158f + sign * (130f + apart.value)
+                if (halfWell[s].value > 0.01f) {
+                    drawLine(
+                        wellRing.copy(alpha = wellRing.alpha * halfWell[s].value),
+                        Offset(x(w0), y(60f)), Offset(x(w1), y(60f)),
+                        57.5f * k, StrokeCap.Round
+                    )
+                    drawLine(
+                        well.copy(alpha = well.alpha * halfWell[s].value),
+                        Offset(x(w0), y(60f)), Offset(x(w1), y(60f)),
+                        56f * k, StrokeCap.Round
+                    )
+                }
+                // Ink arm a..b.
+                var a: Float
+                var b: Float
+                var width = 56f * halfBloom[s].value
+                if (verified || fold.value > 0f) {
+                    var presence = 0f
+                    var outer = -1f
+                    for (j in 0..2) {
+                        val i = s * 3 + j
+                        val d = maxOf(0f, dist[i] - 0.5f * 1160f * pour.value * pour.value)
+                        val pres = (d / 26f).coerceIn(0f, 1f)
+                        presence += pres
+                        if (pres > 0f) outer = maxOf(outer, d)
+                    }
+                    val fin = if (s == 0) 54f else 112f
+                    val thinning = 12f + 44f * (presence / 3f) *
+                        (1f - 0.22f * fold.value.coerceIn(0f, 1f))
+                    width = maxOf(12f, thinning)
+                    a = 0f
+                    b = if (outer < 0f) fin else maxOf(fin, minOf(130f, outer - 4f))
+                } else if (failed) {
+                    // a: 0 -> 42 (+40ms) -> 130 (+240ms), bloom -> 0.
+                    a = 42f * minOf(1f, failInkShrink.value * 3f) +
+                        88f * failInkShrink.value
+                    b = 130f
+                    width = 56f * (1f - failInkShrink.value)
+                } else {
+                    val p = halfInk[s].value
+                    a = if (s == 0) 42f - 42f * join.value
+                        else 130f - 88f * p - (42f - 42f * p) * join.value
+                    b = if (s == 0) 42f + 88f * p else 130f
+                    if (join.value > 0f && s == 0) a = 42f * (1f - join.value)
+                    if (join.value > 0f && s == 1) a = 42f * (1f - join.value)
+                }
+                if (width > 0.4f && (halfInk[s].value > 0.01f || verified)) {
+                    if (lift.value > 0.01f) {
                         drawLine(
-                            ink.copy(alpha = barAlpha),
-                            Offset(x(inner), y(60f)), Offset(x(outer), y(60f)),
-                            56f * k, StrokeCap.Round
+                            (if (verified) Color(0xFF0D7A4B) else Color(0xFF0A1220))
+                                .copy(alpha = 0.24f * lift.value),
+                            point(a) + Offset(0f, 6f * lift.value * k),
+                            point(b) + Offset(0f, 6f * lift.value * k),
+                            width * k, StrokeCap.Round
                         )
                     }
+                    drawLine(ink, point(a), point(b), width * k, StrokeCap.Round)
                 }
-                rotate(rightTip.value + wind.value, hinge) {
-                    if (rightInk > 0f) {
-                        val inner = 200f - 42f * join + apart
-                        val outer = 200f + 88f * rightInk + apart
-                        drawLine(
-                            ink.copy(alpha = barAlpha),
-                            Offset(x(inner), y(60f)), Offset(x(outer), y(60f)),
-                            56f * k, StrokeCap.Round
-                        )
-                    }
+                // Checking band sweep.
+                if (bandAlpha[s].value > 0.01f && halfInk[s].value > 0.01f) {
+                    val c = 130f * (1f - band[s].value)
+                    val b0 = maxOf(a, minOf(b, c - 35f))
+                    val b1 = maxOf(a, minOf(b, c + 35f))
+                    drawLine(
+                        Color.White.copy(alpha = 0.55f * bandAlpha[s].value),
+                        point(b0), point(b1), width * k, StrokeCap.Round
+                    )
                 }
-            }
-
-            // Slot dots and digits
-            for (i in 0 until 6) {
-                val shift = if (i < 3) -apart else apart
-                val digit = code.getOrNull(i)
-                if (digit == null) {
-                    if (!verified) {
+                // Green tick arm.
+                if (green[s].value > 0.2f) {
+                    drawLine(
+                        okGreen, point(0f), point(green[s].value),
+                        (maxOf(12f, width) + 0.6f) * k, StrokeCap.Round
+                    )
+                }
+                // Digits + slot dots on this arm.
+                for (j in 0..2) {
+                    val i = s * 3 + j
+                    val dotA = digitDot[i].value * halfWell[s].value
+                    if (dotA > 0.01f && !verified) {
                         drawCircle(
-                            ink.copy(alpha = 0.22f), 2.5f * k,
-                            Offset(x(slotX[i] + shift), y(60f))
+                            ink.copy(alpha = 0.22f * dotA),
+                            2.5f * (0.4f + 0.6f * digitDot[i].value) * k,
+                            Offset(x(slotX[i] + sign * apart.value), y(60f))
                         )
                     }
-                } else if (barAlpha > 0f) {
-                    val halfComplete = if (i < 3) leftInk > 0.6f else rightInk > 0.6f
+                    val digit = code.getOrNull(i) ?: continue
+                    var alpha = digitAlpha[i].value
+                    var scale = digitScale[i].value
+                    var d = dist[i] + digitShift[i].value
+                    if (verified || fold.value > 0f) {
+                        d = maxOf(0f, dist[i] - 0.5f * 1160f * pour.value * pour.value)
+                        val pres = (d / 26f).coerceIn(0f, 1f)
+                        scale = 0.45f + 0.55f * (pres * pres * (3f - 2f * pres))
+                        val al = ((d - 6f) / 20f).coerceIn(0f, 1f)
+                        alpha = al * al * (3f - 2f * al)
+                    }
+                    if (alpha <= 0.01f) continue
+                    val covered = halfInk[s].value > 0.4f && width >= 0.4f &&
+                        d >= a - width / 2f && d <= b + width / 2f
                     val style = TextStyle(
-                        color = (if (halfComplete) onInk else ink).copy(alpha = barAlpha),
-                        fontSize = 30.sp, fontWeight = FontWeight.SemiBold
+                        color = (if (covered) onInk else ink).copy(alpha = alpha),
+                        fontSize = (30f * scale).sp, fontWeight = FontWeight.SemiBold
                     )
                     val layout = textMeasurer.measure(
                         androidx.compose.ui.text.AnnotatedString(digit.toString()), style
                     )
-                    val slideToJoint = fold.value * (158f - slotX[i]) * 0.7f
-                    drawText(
-                        layout,
-                        topLeft = Offset(
-                            x(slotX[i] + shift + slideToJoint) - layout.size.width / 2f,
-                            y(60f) - layout.size.height / 2f
+                    val centre = point(d) + Offset(0f, digitDrop[i].value * k)
+                    rotate(if (s == 0) angle else -angle, centre) {
+                        drawText(
+                            layout,
+                            topLeft = Offset(
+                                centre.x - layout.size.width / 2f,
+                                centre.y - layout.size.height / 2f
+                            )
                         )
-                    )
+                    }
                 }
             }
 
-            // Dash, hinge dot, failure mark
-            if (join < 1f && !verified) {
+            // Dash, hinge dot, bang, ring.
+            if (dash.value > 0.02f) {
                 drawLine(
-                    if (failed) errRed else ink.copy(alpha = 0.55f),
-                    Offset(x(153f), y(60f)), Offset(x(163f), y(60f)),
-                    3f * k, StrokeCap.Round, alpha = 1f - join
+                    (if (failed && bang.value > 0.5f) errRed else ink)
+                        .copy(alpha = dashInk.value),
+                    Offset(x(158f - 5f * dash.value), y(60f)),
+                    Offset(x(158f + 5f * dash.value), y(60f)),
+                    3f * k, StrokeCap.Round
                 )
             }
-            if (join > 0f && !verified) {
-                drawCircle(ink, 3.2f * k * join, hinge)
-            }
-            if (failProgress.value > 0f) {
-                val bangTop = 60f - 16f * failProgress.value
+            if (bang.value > 0.02f) {
                 drawLine(
-                    errRed, Offset(x(158f), y(bangTop)), Offset(x(158f), y(68f)),
+                    errRed, Offset(x(158f), y(62f)),
+                    Offset(x(158f), y(62f - 14f * bang.value)),
                     5f * k, StrokeCap.Round
                 )
-                drawCircle(errRed, 3.5f * k * failProgress.value, Offset(x(158f), y(79f)))
             }
-
-            // Success fold into a green tick plus ring
-            if (fold.value > 0f) {
-                val tickPath = Path().apply {
-                    moveTo(x(118f), y(64f))
-                    lineTo(x(146f), y(90f))
-                    lineTo(x(204f), y(32f))
-                }
-                val measure = PathMeasure()
-                measure.setPath(tickPath, false)
-                val segment = Path()
-                measure.getSegment(0f, measure.length * fold.value.coerceIn(0f, 1f), segment, true)
-                drawPath(segment, okGreen, style = Stroke(12.6f * k, cap = StrokeCap.Round))
-                drawCircle(okGreen, 5f * k, hinge)
-            }
-            if (ring.value > 0f && ring.value < 1f) {
+            if (hingeDot.value > 0.15f) {
                 drawCircle(
-                    okGreen.copy(alpha = 0.5f * (1f - ring.value)),
-                    (34f + 52f * ring.value) * k, hinge,
-                    style = Stroke(2f * k)
+                    when {
+                        verified -> okGreen
+                        failed -> errRed
+                        else -> ink
+                    },
+                    hingeDot.value * k,
+                    Offset(x(hingeX), y(hingeY + 9f * bang.value))
+                )
+            }
+            if (ringAlpha.value > 0.01f) {
+                drawCircle(
+                    okGreen.copy(alpha = ringAlpha.value),
+                    ring.value * k, hinge, style = Stroke(2f * k)
                 )
             }
 
-            // Caret chip riding the next slot
-            if (code.length < 6 && !checking && !verified && !failed) {
-                val cx = x(slotX[code.length])
-                drawCircle(Color.Black.copy(alpha = 0.12f), 22.5f * k, Offset(cx, y(60f)))
+            // Caret chip riding the next slot (HTML .otp-chip).
+            if (chipScale > 0.56f) {
+                val cx = x(chipX)
+                drawCircle(
+                    Color.Black.copy(alpha = 0.12f * chipScale),
+                    22.5f * chipScale * k, Offset(cx, y(60f))
+                )
                 drawCircle(
                     if (dark) Color(0xFF2C3A4F) else Color.White,
-                    22f * k, Offset(cx, y(60f))
+                    22f * chipScale * k, Offset(cx, y(60f))
                 )
                 drawLine(
                     ink.copy(alpha = caretAlpha.value),

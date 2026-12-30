@@ -478,9 +478,9 @@ fun CloudFoldersScreen(
                     }
                     Box(contentAlignment = Alignment.BottomEnd) {
                         Box(
-                            // HTML .circlebtn avatar: 44 circle, dark-glass
+                            // HTML .circlebtn avatar: 50 circle, dark-glass
                             // gradient, 2.5 white .9 ring, neu-dark shadow.
-                            Modifier.size(44.dp)
+                            Modifier.size(50.dp).clip(CircleShape)
                                 .tcGlassSurface(
                                     CircleShape, darkSurface = true,
                                     fillColors = tcCurrentPalette().darkGlass,
@@ -581,112 +581,140 @@ fun CloudFoldersScreen(
                 HomeRise("homeCloudCard", 2) {
                 Column(
                     Modifier.fillMaxWidth()
-                        // HTML .darkcard final cascade: --dark-glass
-                        // gradient + dark-line border, no backdrop
-                        // blur in-flow (HTML:622,692,2588).
-                        .tcGlassSurface(
-                            RoundedCornerShape(27.dp), darkSurface = true,
-                            fillColors = tcCurrentPalette().darkGlass,
-                            borderColor = tcCurrentPalette().darkLine,
-                            gradientAngleDeg = 155f
+                        // HTML final cascade (1000023256): grey gradient,
+                        // radius 28, padding 18, TeleCloud logo/title.
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF3D4652), Color(0xFF2C333C), Color(0xFF232A31))
+                            )
                         )
                         .pressScaleClick(onClick = {
                             if (telegramConnected) onOpenOverview()
                             else onConnectTelegram()
                         })
-                        .padding(20.dp)
+                        .padding(18.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(46.dp).clip(CircleShape)
-                                .background(Color(0xFF4A8DFF)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.Send, null, tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                                    .graphicsLayer { rotationZ = -18f }
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "Telegram Cloud", color = Color.White,
-                            fontWeight = FontWeight.SemiBold, fontSize = 15.sp
-                        )
-                        Spacer(Modifier.weight(1f))
-                        TeleCloudLogo(Modifier.size(30.dp), cornerRadius = 9.dp)
-                    }
-                    if (telegramConnected) {
-                        Spacer(Modifier.height(28.dp))
-                        Row(verticalAlignment = Alignment.Bottom) {
+                        TeleCloudLogo(Modifier.size(54.dp), cornerRadius = 16.dp)
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                "$shownCloudFileCount", color = Color.White,
-                                fontSize = 52.sp, lineHeight = 52.sp,
-                                fontWeight = FontWeight.Bold
+                                "TeleCloud", color = Color(0xFFF4F6F8),
+                                fontWeight = FontWeight.Medium, fontSize = 17.sp
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (cloudFileCount == 1) "file" else "files",
-                                color = Color(0xFFB8BDC4), fontSize = 16.sp,
-                                modifier = Modifier.padding(bottom = 7.dp)
-                            )
+                            Row(
+                                Modifier.padding(top = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.size(8.dp).clip(CircleShape)
+                                        .background(
+                                            if (telegramConnected) Color(0xFF35C759)
+                                            else Color(0xFF8494A7)
+                                        )
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (telegramConnected) "Connected to Telegram" else "Not connected",
+                                    color = if (telegramConnected) Color(0xFF35C759) else Color(0xFF8494A7),
+                                    fontSize = 13.5.sp, maxLines = 1
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "in $shownFolderCount folders · tap for overview",
-                            color = Color(0xFF9BA1A8), fontSize = 14.sp
-                        )
+                        if (telegramConnected) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "%,d".format(shownCloudFileCount), color = Color.White,
+                                    fontSize = 17.sp, lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    if (cloudFileCount == 1) "file" else "files",
+                                    color = Color(0xFFC3CCD5), fontSize = 14.sp,
+                                    lineHeight = 18.sp
+                                )
+                                Text(
+                                    "$shownFolderCount folders",
+                                    color = Color(0xFFC3CCD5), fontSize = 14.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
                     }
                     if (!telegramConnected) {
-                        Spacer(Modifier.height(16.dp))
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.13f)
-                        )
                         Spacer(Modifier.height(14.dp))
                         Text(
                             "Use your Telegram as a private cloud drive. " +
                                 "Files stay in your own account.",
-                            color = Color(0xFFA7B4C4), fontSize = 13.5.sp,
+                            color = Color(0xFFC3CCD5), fontSize = 13.5.sp,
                             lineHeight = 20.sp
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(16.dp))
                     if (telegramConnected) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                            listOf(
-                                Triple(Icons.Default.FileUpload, "Upload", 0),
-                                Triple(Icons.Default.CreateNewFolder, "Folder", 1),
-                                Triple(Icons.Default.Refresh, "Sync", 2)
-                            ).forEach { (icon, label, action) ->
-                                Box(
-                                    Modifier.weight(1f).height(76.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(Color(0xFF232323))
-                                        .tcMagneticPress()
-                                        .pressScaleClick(onClick = {
-                                            when (action) {
-                                                0 -> onUpload(currentFolder)
-                                                1 -> showCreate = true
-                                                else -> {
-                                                    homeRefreshTurns++
-                                                    onRefresh()
-                                                    TcToaster.show("Syncing cloud")
-                                                }
-                                            }
-                                        }),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            icon, null, tint = Color.White,
-                                            modifier = Modifier.size(23.dp).graphicsLayer {
-                                                if (action == 2) rotationZ = homeRefreshRotation
-                                            }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier.weight(1.12f).height(52.dp).clip(CircleShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.White, Color(0xFFE8EBEE))
                                         )
-                                        Spacer(Modifier.height(7.dp))
-                                        Text(label, color = Color.White, fontSize = 14.sp)
-                                    }
+                                    )
+                                    .pressScaleClick(onClick = { onUpload(currentFolder) }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.FileUpload, null,
+                                        tint = Color(0xFF15181C), modifier = Modifier.size(21.dp)
+                                    )
+                                    Spacer(Modifier.width(9.dp))
+                                    Text(
+                                        "Upload", color = Color(0xFF15181C),
+                                        fontSize = 15.5.sp, fontWeight = FontWeight.Medium
+                                    )
                                 }
+                            }
+                            Box(
+                                Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.13f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                    .pressScaleClick(onClick = { showCreate = true }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Folder, null, tint = Color(0xFFF2F4F6),
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    Spacer(Modifier.width(9.dp))
+                                    Text(
+                                        "Folder", color = Color(0xFFF2F4F6),
+                                        fontSize = 15.5.sp, fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                            Box(
+                                Modifier.size(52.dp).clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.13f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                    .pressScaleClick(onClick = {
+                                        homeRefreshTurns++
+                                        onRefresh()
+                                        TcToaster.show("Syncing cloud")
+                                    }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh, "Sync", tint = Color.White,
+                                    modifier = Modifier.size(23.dp).graphicsLayer {
+                                        rotationZ = homeRefreshRotation
+                                    }
+                                )
                             }
                         }
                     } else {

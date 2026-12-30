@@ -251,6 +251,48 @@ class ScreenshotRobolectricTest {
         )
     }
 
+    @Test fun h2CodeHalf() = render("app-code-half") {
+        ConnectTelegramScreen(
+            phoneEntryState = mutableStateOf(true), logoBitmap = null,
+            scrollState = rememberScrollState(), otpVerified = false,
+            apiConfigured = true, countryCode = "+880", countryFlag = "🇧🇩",
+            onCountrySelected = { _, _ -> }, phone = "1712345678", onPhoneChange = {},
+            authState = TelegramAuthUiState(stage = TelegramAuthUiState.Stage.WAITING_FOR_CODE),
+            loginCode = "123", onLoginCodeChange = {}, twoStepPassword = "",
+            onTwoStepPasswordChange = {}, onStartLogin = {}, onBackToPhone = {},
+            onRestartLogin = {}, onSubmitCode = {}, onSubmitPassword = {},
+            onLogout = {}, onBack = {}
+        )
+    }
+
+    @Test fun h3CodeChecking() = render("app-code-checking") {
+        ConnectTelegramScreen(
+            phoneEntryState = mutableStateOf(true), logoBitmap = null,
+            scrollState = rememberScrollState(), otpVerified = false,
+            apiConfigured = true, countryCode = "+880", countryFlag = "🇧🇩",
+            onCountrySelected = { _, _ -> }, phone = "1712345678", onPhoneChange = {},
+            authState = TelegramAuthUiState(stage = TelegramAuthUiState.Stage.CHECKING_CODE),
+            loginCode = "123456", onLoginCodeChange = {}, twoStepPassword = "",
+            onTwoStepPasswordChange = {}, onStartLogin = {}, onBackToPhone = {},
+            onRestartLogin = {}, onSubmitCode = {}, onSubmitPassword = {},
+            onLogout = {}, onBack = {}
+        )
+    }
+
+    @Test fun h4CodeVerified() = render("app-code-verified") {
+        ConnectTelegramScreen(
+            phoneEntryState = mutableStateOf(true), logoBitmap = null,
+            scrollState = rememberScrollState(), otpVerified = true,
+            apiConfigured = true, countryCode = "+880", countryFlag = "🇧🇩",
+            onCountrySelected = { _, _ -> }, phone = "1712345678", onPhoneChange = {},
+            authState = TelegramAuthUiState(stage = TelegramAuthUiState.Stage.AUTHORIZED),
+            loginCode = "123456", onLoginCodeChange = {}, twoStepPassword = "",
+            onTwoStepPasswordChange = {}, onStartLogin = {}, onBackToPhone = {},
+            onRestartLogin = {}, onSubmitCode = {}, onSubmitPassword = {},
+            onLogout = {}, onBack = {}
+        )
+    }
+
     @Test fun iTwoFa() = render("app-twofa") {
         ConnectTelegramScreen(
             phoneEntryState = mutableStateOf(true), logoBitmap = null,
