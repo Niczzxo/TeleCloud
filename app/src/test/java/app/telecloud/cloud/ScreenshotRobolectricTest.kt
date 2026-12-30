@@ -188,6 +188,24 @@ class ScreenshotRobolectricTest {
         )
     }
 
+    // Owner screenshot 2026-12-30: folder cards were small/big by
+    // name length. Mixed 1-line and 2-line names must render one
+    // fixed card size (154dp), same as HTML .fcard.
+    @Test fun d2HomeFolderCardsSameSize() = render("app-home-folder-cards", navIndex = 0) {
+        CloudFoldersScreen(
+            telegramConnected = true, accountName = "Rafsan", cloudFileCount = 2128,
+            rootUri = null, onConnectTelegram = {}, onChooseLocalFolder = {},
+            onOpenLibrary = {}, onOpenSettings = {}, onSearch = {},
+            onUpload = {}, onOpenOverview = {},
+            telegramFolders = listOf(
+                TelegramCloudFolder(21, "Me", "Group", 0),
+                TelegramCloudFolder(22, "Customer Reply Group", "Group", 0),
+                TelegramCloudFolder(23, "Black Room", "Channel", 504),
+                TelegramCloudFolder(24, "Family Videos And Documents", "Group", 96)
+            )
+        )
+    }
+
     @Test fun eFiles() {
         val uiState = FilesUiState()
         val listState = LazyListState()

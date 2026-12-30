@@ -1404,8 +1404,33 @@ data class FolderTopicMapping(
 data class UploadItem(
     val localPath: String,
     val fileName: String,
-    val mimeType: String = ""
+    val mimeType: String = "",
+    /** SHA-256 of the content (auto-backup only); written into the
+     * caption so the same file is recognised in the cloud forever,
+     * even after reinstall/login wipes the local dedupe sets. */
+    val contentHash: String = ""
 )
+
+/** Same file never backs up twice: local hash set, cloud caption
+ * hashes, and legacy cloud name+size (uploads from before hash
+ * captions) all count as already backed up. */
+object BackupDedupe {
+    private const val MARKER = "TeleCloud-SHA256:"
+    fun caption(fileName: String, contentHash: String): String =
+        if (contentHash.isBlank()) fileName else "$fileName\n$MARKER$contentHash"
+    fun parseCaptionHash(caption: String?): String? =
+        caption?.substringAfter(MARKER, "")?.trim()
+            ?.takeWhile { it.isDigit() || it in 'a'..'f' }
+            ?.takeIf { it.length == 64 }
+    fun nameSizeKey(fileName: String, size: Long): String = "$fileName|$size"
+    fun isDuplicate(
+        hash: String, fileName: String, size: Long,
+        localHashes: Set<String>, cloudHashes: Set<String>,
+        legacyCloudNameSizes: Set<String>
+    ): Boolean =
+        hash in localHashes || hash in cloudHashes ||
+            nameSizeKey(fileName, size) in legacyCloudNameSizes
+}
 
 enum class UploadPhase { UPLOADING, DONE, FAILED }
 
@@ -6367,6 +6392,54 @@ class TelegramStorage(
     }
 
     /**
+     * What is already in the backup cloud, read from the real group
+     * histories (All Backup + category rooms): caption content
+     * hashes, plus legacy name+size for uploads made before hash
+     * captions. This is what stops a reinstall/login (local dedupe
+     * sets wiped) or a timed-out upload from backing the same file
+     * up again. Incomplete history still returns what was read.
+     */
+    fun backupCloudIndex(
+        callback: (hashes: Set<String>, legacyNameSizes: Set<String>) -> Unit
+    ) {
+        val current = layout()
+        val chatIds = (listOf(current.allBackupChatId) +
+            current.roomChatIds.values).filter { it != 0L }.distinct()
+        if (chatIds.isEmpty()) { callback(emptySet(), emptySet()); return }
+        val hashes = mutableSetOf<String>()
+        val legacy = mutableSetOf<String>()
+        var index = 0
+        lateinit var next: () -> Unit
+        next = {
+            if (index >= chatIds.size) {
+                callback(hashes.toSet(), legacy.toSet())
+            } else {
+                val chatId = chatIds[index++]
+                collectChatHistory(chatId) { collected ->
+                    collected.messages.forEach { message ->
+                        val doc = message.content as? TdApi.MessageDocument
+                            ?: return@forEach
+                        val hash = BackupDedupe.parseCaptionHash(
+                            doc.caption?.text
+                        )
+                        if (hash != null) hashes.add(hash) else {
+                            val name = doc.document.fileName.orEmpty()
+                            val size = doc.document.document?.size ?: 0L
+                            if (name.isNotBlank() && size > 0) {
+                                legacy.add(
+                                    BackupDedupe.nameSizeKey(name, size)
+                                )
+                            }
+                        }
+                    }
+                    next()
+                }
+            }
+        }
+        next()
+    }
+
+    /**
      * Auto-backup upload into the All Backup group, into its
      * "All Backup" topic (General only if topics are not created yet).
      */
@@ -6702,10 +6775,15 @@ class TelegramStorage(
             }
         }
 
-        // Document content, caption = file name (matches existing uploads).
+        // Document content, caption = file name (+ content hash for
+        // auto-backup dedupe; matches existing uploads otherwise).
         val document = TdApi.InputDocument(TdApi.InputFileLocal(path), null, false)
         val content = TdApi.InputMessageDocument(
-            document, TdApi.FormattedText(item.fileName, emptyArray())
+            document,
+            TdApi.FormattedText(
+                BackupDedupe.caption(item.fileName, item.contentHash),
+                emptyArray()
+            )
         )
         val topic = topicId?.let {
             TdApi.MessageTopicForum().apply { forumTopicId = it }

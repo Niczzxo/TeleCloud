@@ -2657,6 +2657,50 @@ fun TcBottomSheet(
     // v0.5.5 crash fix: a hidden sheet must compose nothing. Dozens of
     // full-screen hidden sheets could OOM/crash lower-RAM phones.
     if (!visible) return
+    // Own dialog window: a sheet composed inside the scrolling screen
+    // slid under the floating bottom nav (nav overlap) and, inside a
+    // lazy list item (folder Link + QR), crashed on infinite height.
+    // In its own window it always overlays nav and content, like the
+    // UI file sheet z-index. appeared flips so sheet-in still runs.
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            val previousDim = window?.attributes?.dimAmount
+            if (window != null) {
+                val attrs = window.attributes
+                attrs.dimAmount = 0f
+                window.attributes = attrs
+            }
+            onDispose {
+                if (window != null && previousDim != null) {
+                    val attrs = window.attributes
+                    attrs.dimAmount = previousDim
+                    window.attributes = attrs
+                }
+            }
+        }
+        TcBottomSheetContent(appeared, onDismiss, modifier, showGrab, scrollable, content)
+    }
+}
+
+@Composable
+private fun TcBottomSheetContent(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    showGrab: Boolean = true,
+    scrollable: Boolean = true,
+    content: @Composable () -> Unit
+) {
     val palette = tcCurrentPalette()
     val animationsEnabled = LocalTcAnimationsEnabled.current
     val density = LocalDensity.current
@@ -2778,39 +2822,14 @@ fun TcBottomSheetDialog(
     scrollable: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            val previousDim = window?.attributes?.dimAmount
-            if (window != null) {
-                val attrs = window.attributes
-                attrs.dimAmount = 0f
-                window.attributes = attrs
-            }
-            onDispose {
-                if (window != null && previousDim != null) {
-                    val attrs = window.attributes
-                    attrs.dimAmount = previousDim
-                    window.attributes = attrs
-                }
-            }
-        }
-        TcBottomSheet(
-            visible = appeared,
-            onDismiss = onDismiss,
-            showGrab = showGrab,
-            scrollable = scrollable
-        ) { content() }
-    }
+    // TcBottomSheet hosts its own dialog window now; this stays as
+    // the call-only-while-open spelling for Settings/Tools.
+    TcBottomSheet(
+        visible = true,
+        onDismiss = onDismiss,
+        showGrab = showGrab,
+        scrollable = scrollable
+    ) { content() }
 }
 
 // ---------------------------------------------------------------- dialog

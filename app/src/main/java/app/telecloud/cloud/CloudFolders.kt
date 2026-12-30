@@ -1123,7 +1123,7 @@ fun CloudFoldersScreen(
                     val rows = (sortedVisible.size + 1) / 2
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        modifier = Modifier.fillMaxWidth().height((rows * 162 - 13).dp),
+                        modifier = Modifier.fillMaxWidth().height((rows * 167 - 13).dp),
                         horizontalArrangement = Arrangement.spacedBy(13.dp),
                         verticalArrangement = Arrangement.spacedBy(13.dp),
                         userScrollEnabled = false
@@ -1231,7 +1231,7 @@ fun CloudFoldersScreen(
                         }
                         HomeRise("homeNewFolder", 3 + visible.size + telegramFolders.size) {
                             Column(
-                                Modifier.width(142.dp).heightIn(min = 132.dp)
+                                Modifier.width(142.dp).height(154.dp)
                                     .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
                                     .pressScaleClick(onClick = { showCreate = true })
                                     .padding(15.dp)
@@ -1244,7 +1244,11 @@ fun CloudFoldersScreen(
                                     Icon(Icons.Default.Add, "New folder", tint = TcInkNow)
                                 }
                                 Spacer(Modifier.height(18.dp))
-                                Text("New folder", fontSize = 17.5.sp, color = TcInkNow)
+                                Text(
+                                    "New folder", fontSize = 17.5.sp,
+                                    color = TcInkNow, minLines = 2,
+                                    lineHeight = 20.65.sp
+                                )
                                 Text("Group or channel", color = TcMutedNow, fontSize = 14.sp)
                             }
                         }
@@ -1754,7 +1758,10 @@ private fun FolderCard(
         label = "folderCardPress"
     )
     Column(
-        modifier.heightIn(min = 132.dp)
+        // HTML .fcard is one fixed size (142 wide, padding 15,
+        // glyph 44, margin 18, 2-line name, 14px count): every
+        // folder card is the same height, 1-line or 2-line name.
+        modifier.height(154.dp)
             .tcVelocityTilt()
             .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
             .tcGlassSurface(RoundedCornerShape(24.dp), strong = true, pressed = cardPressed)
@@ -1833,7 +1840,7 @@ private fun FolderCard(
         Text(
             folder.name, fontWeight = FontWeight.Normal, fontSize = 17.5.sp,
             color = TcInkNow, letterSpacing = (-0.19).sp,
-            maxLines = 2, lineHeight = 20.65.sp
+            minLines = 2, maxLines = 2, lineHeight = 20.65.sp
         )
         Text(
             subtitle

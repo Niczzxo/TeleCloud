@@ -267,7 +267,9 @@ class AutoSyncStore(context: Context) {
                 keys.filter { it.startsWith("i:") }.map { it.removePrefix("i:") }.toSet()
             )
             .putStringSet("uploaded_hashes", hashes)
-            .apply()
+            // commit, not apply: process death right after a success
+            // must not lose the dedupe record and re-upload the file.
+            .commit()
     }
 
     /** Image ids only; kept for older callers. Videos live in [uploadedKeys]. */
@@ -1085,6 +1087,16 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         val uploadedKeys = store.uploadedKeys()
         val uploadedHashes = store.uploadedHashes()
+        // Cloud-side dedupe: what the backup groups already hold.
+        // Survives reinstall/login and timed-out uploads, where the
+        // local sets above are gone or never recorded the success.
+        val (cloudHashes, legacyCloudNameSizes) =
+            suspendCancellableCoroutine<Pair<Set<String>, Set<String>>> { cont ->
+                storage.backupCloudIndex { hashes, legacy ->
+                    if (cont.isActive) cont.resume(hashes to legacy)
+                }
+            }
+        val cloudHashSet = cloudHashes.toMutableSet()
         val tooLargeKeys = store.tooLargeKeys()
         val tooLargeDetails = store.tooLargeDetails().toMutableList()
         var uploadedPhotos = 0
@@ -1125,8 +1137,12 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                 }
                 preparedFile = file
-                if (hash in uploadedHashes) {
-                    // Same content already in the cloud: never upload twice.
+                if (BackupDedupe.isDuplicate(
+                        hash, media.name, file.length(),
+                        uploadedHashes, cloudHashSet, legacyCloudNameSizes
+                    )
+                ) {
+                    // Same file already in the cloud: never upload twice.
                     file.delete(); file.parentFile?.delete()
                     preparedFile = null
                     uploadedKeys.add(media.key)
@@ -1135,7 +1151,7 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     store.setCurrent(media.name, media.kind.singular, "Uploading", media.size, -1)
                     handedOff = true
                     val outcome = uploadOne(
-                        media, file, storage
+                        media, file, hash, storage
                     ) { percent ->
                         store.setCurrent(
                             media.name, media.kind.singular, "Uploading", media.size, percent
@@ -1146,6 +1162,7 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         UploadOutcome.Success -> {
                             uploadedKeys.add(media.key)
                             uploadedHashes.add(hash)
+                            cloudHashSet.add(hash)
                             when (media.kind) { MediaKind.PHOTO -> uploadedPhotos++; MediaKind.VIDEO -> uploadedVideos++; MediaKind.AUDIO -> uploadedAudio++ }
                         }
                         is UploadOutcome.Failed -> {
@@ -1159,8 +1176,8 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
                             failed++
                             failures.add(
                                 "${media.name}: upload did not finish in time; " +
-                                    "it may still be sending in Telegram, check " +
-                                    "before the retry to avoid a duplicate"
+                                    "the retry checks the cloud first, so it " +
+                                    "will not be uploaded twice"
                             )
                         }
                     }
@@ -1269,13 +1286,14 @@ class AutoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private suspend fun uploadOne(
         media: PendingMedia,
         file: File,
+        contentHash: String,
         storage: TelegramStorage,
         onPercent: (Int) -> Unit
     ): UploadOutcome {
         val upload: suspend () -> UploadOutcome = {
             suspendCancellableCoroutine<UploadOutcome> { continuation ->
                 storage.uploadAutoBackup(
-                    listOf(UploadItem(file.absolutePath, media.name, media.mimeType)),
+                    listOf(UploadItem(file.absolutePath, media.name, media.mimeType, contentHash)),
                     deleteSourcesAfterUpload = true,
                     waitForUploadComplete = media.kind != MediaKind.PHOTO,
                     onProgress = { progress ->

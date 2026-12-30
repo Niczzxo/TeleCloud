@@ -1137,7 +1137,9 @@ private fun CloudRootFolderCard(
     onOpen: () -> Unit
 ) {
     Column(
-        modifier.tcVelocityTilt()
+        // Same fixed folder-card height as Home .fcard (154dp):
+        // 1-line and 2-line names never change the card size.
+        modifier.height(154.dp).tcVelocityTilt()
             .tcSkeletonHandoffIn(folder.id)
             .tcGlassSurface(RoundedCornerShape(24.dp), strong = true)
             .border(
@@ -1161,7 +1163,7 @@ private fun CloudRootFolderCard(
         Spacer(Modifier.height(18.dp))
         Text(
             folder.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
-            maxLines = 2, lineHeight = 20.sp
+            minLines = 2, maxLines = 2, lineHeight = 20.sp
         )
         Text(
             cloudFolderCountLabel(stats, telegramConnected),

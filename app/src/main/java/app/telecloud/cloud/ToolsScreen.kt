@@ -764,7 +764,9 @@ fun ToolsScreen(
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<String?>(null) }
     var extraSheet by remember { mutableStateOf<String?>(null) }
-    var expandedSmartGroup by remember { mutableStateOf<String?>(null) }
+    // Section screen to return to after a tool page (owner:
+    // Tools sections open a separate screen like Files).
+    var returnToSection by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<List<ToolEntry>>(emptyList()) }
     var duplicateGroups by remember { mutableStateOf<List<List<ToolEntry>>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -1046,11 +1048,17 @@ fun ToolsScreen(
             "Widget shortcut", "More ideas",
             "File save · Split · Merge", "Future lab")
         if (action in extraActions) extraSheet = action
+        val fromSection = page?.takeIf { it.startsWith("section:") }
         page = when (action) {
-            "Compress", "Extract" -> null
-            "Downloads" -> null
-            in extraActions -> null
-            else -> action
+            // Sheets/pickers overlay the section screen; closing
+            // them lands back on the section, not Tools main.
+            "Compress", "Extract" -> fromSection
+            "Downloads" -> fromSection
+            in extraActions -> fromSection
+            else -> {
+                returnToSection = fromSection?.removePrefix("section:")
+                action
+            }
         }
         when (action) {
             "Large files" -> runScan("Scanning for large files…") {
@@ -1104,7 +1112,8 @@ fun ToolsScreen(
     // Without this, system back falls through to MainActivity tab
     // history and lands on Home.
     BackHandler(enabled = page != null) {
-        page = null
+        page = returnToSection?.let { "section:$it" }
+        returnToSection = null
         status = null
     }
     // Registered after the page handler so Back closes an open extra
@@ -1324,13 +1333,11 @@ fun ToolsScreen(
                 ToolsSectionLabel("Smart tools", "AI \u00b7 QR \u00b7 backup")
                 ToolCard(smartGroupRows) { action ->
                     if (action.startsWith("group:")) {
-                        val group = action.removePrefix("group:")
-                        expandedSmartGroup = if (expandedSmartGroup == group) null else group
+                        // Separate screen per section, like Files:
+                        // no inline expansion under the card.
+                        returnToSection = null
+                        page = "section:" + action.removePrefix("group:")
                     } else openTool(action)
-                }
-                smartToolGroups.firstOrNull { it.first == expandedSmartGroup }?.let { (groupLabel, groupRows) ->
-                    ToolsSectionLabel(groupLabel, "${groupRows.size}")
-                    ToolCard(groupRows, ::openTool)
                 }
                 if (status != null) {
                     Text(status!!, color = if (status!!.contains("fail", true) || status!!.contains("could not", true)) TcRed else TcGreen, fontSize = 14.sp, modifier = Modifier.padding(12.dp))
@@ -1350,14 +1357,29 @@ fun ToolsScreen(
                     ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BlackCircleButton(Icons.Default.ArrowBack, "Back", { page = null; status = null })
+                    BlackCircleButton(Icons.Default.ArrowBack, "Back", {
+                        page = returnToSection?.let { "section:$it" }
+                        returnToSection = null; status = null
+                    })
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         HandHeading(
-                            if (currentPage == "Storage analyzer") "Storage" else currentPage,
+                            when {
+                                currentPage == "Storage analyzer" -> "Storage"
+                                currentPage.startsWith("section:") ->
+                                    currentPage.removePrefix("section:")
+                                else -> currentPage
+                            },
                             size = 27
                         )
-                        val subtitle = when (currentPage) {
+                        val subtitle = when {
+                            currentPage.startsWith("section:") -> {
+                                val label = currentPage.removePrefix("section:")
+                                val count = smartToolGroups
+                                    .firstOrNull { it.first == label }?.second?.size ?: 0
+                                "$count features"
+                            }
+                            else -> when (currentPage) {
                             "Storage analyzer" ->
                                 "${tcFormatSize((storage.total - storage.used).coerceAtLeast(0L))} free of ${tcFormatSize(storage.total)}"
                             "Large files" -> when {
@@ -1383,6 +1405,7 @@ fun ToolsScreen(
                                 else "${entries.size} items · ${tcFormatSize(entries.sumOf { it.size })}"
                             "Apps" -> appsCount?.let { "$it installed apps" } ?: "Loading…"
                             else -> null
+                            }
                         }
                         if (subtitle != null) {
                             Text(subtitle, color = TcMutedNow, fontSize = 14.5.sp)
@@ -1443,6 +1466,25 @@ fun ToolsScreen(
                                 } else {
                                     Color.White.copy(alpha = 0.52f)
                                 }
+                            )
+                        }
+                    }
+                } else if (currentPage.startsWith("section:")) {
+                    // Separate section screen: its tool rows in one
+                    // card, scrollable, back returns to Tools.
+                    val label = currentPage.removePrefix("section:")
+                    val groupRows = smartToolGroups
+                        .firstOrNull { it.first == label }?.second.orEmpty()
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    ) {
+                        ToolCard(groupRows, ::openTool)
+                        if (status != null) {
+                            Text(
+                                status!!,
+                                color = if (status!!.contains("fail", true)) TcRed else TcGreen,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
